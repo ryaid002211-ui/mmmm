@@ -1,8 +1,8 @@
 package com.example.ui.screens
 
 import androidx.compose.runtime.Composable
-import com.example.ui.LongPressSheetDialog
 import com.example.ui.LpSheetItem
+import com.example.ui.ModalActionDialog
 
 /**
  * Action sheet for choosing which remittance type to launch from a cashbox.
@@ -14,7 +14,7 @@ fun HawalaChoiceDialog(
     onSelectKind: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    LongPressSheetDialog(
+    ModalActionDialog(
         title = "حوالة",
         items = listOf(
             LpSheetItem("🧾", "تسديد مصروف") { onSelectKind("expense") },

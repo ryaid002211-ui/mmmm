@@ -907,6 +907,19 @@ object StoreRepository {
     fun effectiveCurrency(s: YafaceStore, configured: String): String =
         configured.trim().ifBlank { s.settings.currency.ifBlank { "يمني قديم" } }
 
+    const val CURRENCY_FILTER_EXCHANGE = "__FX_ALL__"
+
+    data class LedgerCurrencyOption(
+        val value: String,
+        val label: String
+    )
+
+    fun accountExchangeBaseCurrency(kind: String): String = when (kind) {
+        "customer", "rentOwner", "profitPartner" -> "يمني جديد"
+        "supplier", "expenseOwner", "expense" -> "يمني قديم"
+        else -> "يمني قديم"
+    }
+
     fun accountKindCurrency(s: YafaceStore, kind: String): String = when (kind) {
         "rentOwner" -> s.settings.rentCurrency.trim().ifBlank { "يمني جديد" }
         "supplier" -> s.settings.supplierCurrency.trim().ifBlank { "يمني قديم" }
@@ -915,6 +928,89 @@ object StoreRepository {
         "customer" -> s.settings.customerCurrency.trim().ifBlank { "يمني جديد" }
         "generalAccount" -> effectiveCurrency(s, s.settings.currency)
         else -> effectiveCurrency(s, s.settings.currency)
+    }
+
+    fun formatCurrencyDisplayWithSymbol(name: String, currencies: List<CurrencyItem>): String {
+        val clean = name.trim()
+        val sym = currencies.find { canonicalCurrencyKey(it.name) == canonicalCurrencyKey(clean) }
+            ?.symbol?.trim().orEmpty()
+            .ifBlank {
+                when (canonicalCurrencyKey(clean)) {
+                    "yer_new" -> "ي.ج"
+                    "yer_old" -> "ي.ق"
+                    "sar" -> "س"
+                    "omr" -> "ع"
+                    else -> ""
+                }
+            }
+        return if (sym.isNotBlank() && sym != clean) "$clean ($sym)" else clean
+    }
+
+    fun buildLedgerCurrencyOptions(
+        currencies: List<CurrencyItem>,
+        exchangeBaseLabel: String = ""
+    ): List<LedgerCurrencyOption> {
+        val fxLabel = if (exchangeBaseLabel.isNotBlank()) "صرف العملات ($exchangeBaseLabel)" else "صرف العملات"
+        val opts = mutableListOf(
+            LedgerCurrencyOption(CURRENCY_FILTER_EXCHANGE, fxLabel),
+            LedgerCurrencyOption("يمني جديد", "يمني جديد (ي.ج)"),
+            LedgerCurrencyOption("يمني قديم", "يمني قديم (ي.ق)"),
+            LedgerCurrencyOption("سعودي", "سعودي (س)"),
+            LedgerCurrencyOption("عماني", "عماني (ع)")
+        )
+        val builtInKeys = setOf("yer_new", "yer_old", "sar", "omr")
+        currencies.forEach { c ->
+            val key = canonicalCurrencyKey(c.name)
+            if (key !in builtInKeys && opts.none { canonicalCurrencyKey(it.value) == key }) {
+                opts.add(LedgerCurrencyOption(c.name, formatCurrencyDisplayWithSymbol(c.name, currencies)))
+            }
+        }
+        return opts
+    }
+
+    fun matchesAccountCurrencyFilter(
+        txn: AccountTxn,
+        selectedFilter: String,
+        accountBaseCurrency: String,
+        currencies: List<CurrencyItem>
+    ): Boolean {
+        if (selectedFilter == CURRENCY_FILTER_EXCHANGE) return true
+        val effCur = txn.currency.ifBlank { accountBaseCurrency }
+        if (!matchesCashCurrency(effCur, selectedFilter, currencies)) return false
+        val key = canonicalCurrencyKey(selectedFilter)
+        return if (key == "yer_new" || key == "yer_old") {
+            txn.units == null
+        } else {
+            true
+        }
+    }
+
+    fun accountTxnDisplayDebit(txn: AccountTxn, selectedFilter: String): Double {
+        if (selectedFilter == CURRENCY_FILTER_EXCHANGE) return txn.debit
+        val u = txn.units ?: return txn.debit
+        return if (txn.debit >= txn.credit) kotlin.math.abs(u) else 0.0
+    }
+
+    fun accountTxnDisplayCredit(txn: AccountTxn, selectedFilter: String): Double {
+        if (selectedFilter == CURRENCY_FILTER_EXCHANGE) return txn.credit
+        val u = txn.units ?: return txn.credit
+        return if (txn.credit > txn.debit) kotlin.math.abs(u) else 0.0
+    }
+
+    fun formatAccountTxnDualNote(
+        txn: AccountTxn,
+        resolvedNote: String,
+        currencies: List<CurrencyItem>
+    ): String {
+        val u = txn.units
+        val r = txn.rate
+        if (u != null && r != null && r > 0.0 && txn.currency.isNotBlank()) {
+            val clean = resolvedNote.trim()
+            if (clean.contains("مبلغ ") && clean.contains("×")) return clean
+            val fxLine = "مبلغ ${fmtPlainNum(kotlin.math.abs(u))} ${txn.currency} × ${fmtPlainNum(r)}"
+            return if (clean.isNotBlank() && clean != "—") "$clean\n$fxLine" else fxLine
+        }
+        return resolvedNote
     }
 
     fun purchaseCurrency(s: YafaceStore): String =
@@ -963,15 +1059,72 @@ object StoreRepository {
         return fmtAmount(value, scopeBase(s, scope))
     }
 
+    fun fmtPlainNum(value: Double): String {
+        val r = round2(value)
+        return if (kotlin.math.abs(r - r.toLong().toDouble()) < 1e-6) {
+            r.toLong().toString()
+        } else {
+            val s = String.format(java.util.Locale.US, "%.2f", r)
+            s.trimEnd('0').trimEnd('.')
+        }
+    }
+
+    fun canonicalCurrencyKey(nameOrSymbol: String): String {
+        val t = nameOrSymbol.trim()
+        return when {
+            t == "يمني جديد" || t == "ي.ج" -> "yer_new"
+            t == "يمني قديم" || t == "ي.ق" -> "yer_old"
+            t == "سعودي" || t == "ريال سعودي" || t == "س" || t == "ر.س" -> "sar"
+            t == "عماني" || t == "ريال عماني" || t == "ع" || t == "ر.ع" -> "omr"
+            else -> t.lowercase(java.util.Locale.ROOT)
+        }
+    }
+
+    fun matchesCashCurrency(txnCurrency: String, filterCurrency: String, currencies: List<CurrencyItem> = emptyList()): Boolean {
+        val a = txnCurrency.trim()
+        val b = filterCurrency.trim()
+        if (a == b) return true
+        if (a.isBlank() || b.isBlank()) return false
+        if (canonicalCurrencyKey(a) == canonicalCurrencyKey(b)) return true
+        val aSym = currencies.find { it.name.trim() == a }?.symbol?.trim().orEmpty()
+        val bSym = currencies.find { it.name.trim() == b }?.symbol?.trim().orEmpty()
+        if (aSym.isNotEmpty() && (aSym == b || aSym == bSym)) return true
+        if (bSym.isNotEmpty() && bSym == a) return true
+        return false
+    }
+
+    fun formatCashVoucherRef(
+        isReceipt: Boolean,
+        partyName: String,
+        amount: Double,
+        currency: String,
+        rate: Double?,
+        extraNote: String = ""
+    ): String {
+        val cleanParty = partyName.trim().ifBlank { if (isReceipt) "غير محدد" else "غير محدد" }
+        val header = if (isReceipt) "حوالة من $cleanParty" else "حوالة إلى $cleanParty"
+        val cleanExtra = extraNote.trim()
+        val topLine = if (cleanExtra.isNotBlank() && !cleanExtra.contains(cleanParty)) {
+            "$header — $cleanExtra"
+        } else {
+            header
+        }
+        return if (rate != null && rate > 0.0 && currency.isNotBlank()) {
+            "$topLine\nمبلغ ${fmtPlainNum(kotlin.math.abs(amount))} $currency × ${fmtPlainNum(rate)}"
+        } else {
+            topLine
+        }
+    }
+
     fun boxCurrencyBalance(s: YafaceStore, boxId: Long, currency: String): Double {
         val box = s.cashboxes.find { it.id == boxId } ?: return 0.0
         val base = scopeBase(s, box.scope)
-        return if (currency == base) {
+        return if (matchesCashCurrency(currency, base, s.currencies)) {
             baseCashOf(s, boxId)
         } else {
             round2(
-                s.cash.filter { it.boxId == boxId && it.currency == currency }
-                    .sumOf { it.units ?: 0.0 }
+                s.cash.filter { it.boxId == boxId && matchesCashCurrency(it.currency, currency, s.currencies) }
+                    .sumOf { it.units ?: it.amount }
             )
         }
     }
@@ -1127,7 +1280,8 @@ object StoreRepository {
         receipt: String? = null,
         note: String = "",
         fee: Double = 0.0,
-        feeCurrency: String = ""
+        feeCurrency: String = "",
+        accountRate: Double? = null
     ): String? {
         val current = _store.value
         val base = scopeBase(current, scope)
@@ -1135,9 +1289,14 @@ object StoreRepository {
         val validLines = lines.filter { it.amount > 0.0 }
         if (validLines.isEmpty()) return "أدخل مبلغاً في عملة واحدة على الأقل"
         if (validLines.any { it.currency != base && it.rate <= 0.0 }) return "أدخل سعر العملة يدوياً"
+        if (accountRate != null && accountRate <= 0.0) return "أدخل سعر الاحتساب على الحساب يدوياً"
         // Allow paying/remitting from a cashbox even with zero or insufficient balance (tracked as owed/negative).
         val total = round2(validLines.sumOf { l ->
-            val r = if (l.currency == base) 1.0 else l.rate
+            val r = when {
+                accountRate != null && accountRate > 0.0 -> accountRate
+                l.currency == base -> 1.0
+                else -> l.rate
+            }
             l.amount * r
         })
         if (total <= 0.0) return "تحقق من المبلغ"
@@ -1172,58 +1331,162 @@ object StoreRepository {
             }
             val type = if (isPay) "صرف" else "حوالة إلى بياع"
             val cashRef = (if (isPay) "سداد لـ " else "حوالة إلى بياع ") + acc.name + " - " + detail
+            val accKindNorm = if (kind == "expense") "expenseOwner" else kind
+            val accBaseCur = accountKindCurrency(st, accKindNorm)
+            val partyName = if (!isPay) cleanSender.ifBlank { acc.name } else cleanReceiver.ifBlank { acc.name }
+            val extraMeta = listOfNotNull(
+                cleanNote.takeIf { it.isNotBlank() },
+                cleanRef.takeIf { it.isNotBlank() }?.let { "حوالة $it" },
+                feeNote.takeIf { it.isNotBlank() }
+            ).joinToString(" — ")
+            val firstLine = validLines.first()
+            val singleIsFx = validLines.size == 1 && !matchesCashCurrency(firstLine.currency, accBaseCur, st.currencies) &&
+                (kotlin.math.abs(firstLine.rate - 1.0) > 1e-6 || canonicalCurrencyKey(firstLine.currency) !in setOf("yer_old", "yer_new"))
             val vid = "V${System.currentTimeMillis()}"
-            if (isPay) {
-                // Cashbox -> supplier / expenseOwner / rentOwner: account decreases ("عليكم") and cashbox decreases ("عليكم").
-                acc.balance = round2(acc.balance - total)
-                acc.transactions.add(
-                    AccountTxn(
-                        id = vid,
-                        date = date,
-                        type = "تسديد",
-                        ref = detail,
-                        note = detail,
-                        debit = 0.0,
-                        credit = total,
-                        balance = acc.balance,
-                        kind = "",
-                        receipt = receipt
-                    )
+            if (validLines.size == 1) {
+                val l = firstLine
+                val lRate = if (accountRate != null && accountRate > 0.0) accountRate else if (l.currency == base) 1.0 else l.rate
+                val lineNote = formatCashVoucherRef(
+                    isReceipt = !isPay,
+                    partyName = partyName,
+                    amount = l.amount,
+                    currency = l.currency,
+                    rate = if (singleIsFx || l.currency != base || accountRate != null) lRate else null,
+                    extraNote = extraMeta
                 )
+                val isFxStored = l.currency != base || singleIsFx || accountRate != null
+                if (isPay) {
+                    acc.balance = round2(acc.balance - total)
+                    acc.transactions.add(
+                        AccountTxn(
+                            id = vid,
+                            date = date,
+                            type = "تسديد",
+                            ref = lineNote,
+                            note = lineNote,
+                            debit = 0.0,
+                            credit = total,
+                            balance = acc.balance,
+                            kind = "",
+                            receipt = receipt,
+                            currency = l.currency,
+                            units = if (isFxStored) l.amount else null,
+                            rate = if (isFxStored) lRate else null
+                        )
+                    )
+                } else {
+                    acc.transactions.add(
+                        AccountTxn(
+                            id = vid,
+                            date = date,
+                            type = "حوالة من الصندوق",
+                            ref = lineNote,
+                            note = lineNote,
+                            debit = total,
+                            credit = 0.0,
+                            balance = 0.0,
+                            kind = "sales",
+                            receipt = receipt,
+                            currency = l.currency,
+                            units = if (isFxStored) l.amount else null,
+                            rate = if (isFxStored) lRate else null
+                        )
+                    )
+                    recomputeSellerSalesBalance(acc)
+                }
             } else {
-                // Cashbox -> customer (seller): seller account increases ("لكم") and cashbox decreases ("عليكم").
-                acc.transactions.add(
-                    AccountTxn(
-                        id = vid,
-                        date = date,
-                        type = "حوالة من الصندوق",
-                        ref = detail,
-                        note = detail,
-                        debit = total,
-                        credit = 0.0,
-                        balance = 0.0,
-                        kind = "sales",
-                        receipt = receipt
+                validLines.forEachIndexed { idx, l ->
+                    val lRate = if (l.currency == base) 1.0 else l.rate
+                    val lTotal = round2(l.amount * lRate)
+                    val isFxStored = !matchesCashCurrency(l.currency, accBaseCur, st.currencies) &&
+                        (kotlin.math.abs(lRate - 1.0) > 1e-6 || canonicalCurrencyKey(l.currency) !in setOf("yer_old", "yer_new"))
+                    val lineNote = formatCashVoucherRef(
+                        isReceipt = !isPay,
+                        partyName = partyName,
+                        amount = l.amount,
+                        currency = l.currency,
+                        rate = if (isFxStored || l.currency != base) lRate else null,
+                        extraNote = extraMeta
                     )
-                )
-                recomputeSellerSalesBalance(acc)
+                    val lineId = if (idx == 0) vid else "$vid-${idx + 1}"
+                    if (isPay) {
+                        acc.balance = round2(acc.balance - lTotal)
+                        acc.transactions.add(
+                            AccountTxn(
+                                id = lineId,
+                                date = date,
+                                type = "تسديد",
+                                ref = lineNote,
+                                note = lineNote,
+                                debit = 0.0,
+                                credit = lTotal,
+                                balance = acc.balance,
+                                kind = "",
+                                receipt = receipt,
+                                currency = l.currency,
+                                units = if (isFxStored || l.currency != base) l.amount else null,
+                                rate = if (isFxStored || l.currency != base) lRate else null
+                            )
+                        )
+                    } else {
+                        acc.transactions.add(
+                            AccountTxn(
+                                id = lineId,
+                                date = date,
+                                type = "حوالة من الصندوق",
+                                ref = lineNote,
+                                note = lineNote,
+                                debit = lTotal,
+                                credit = 0.0,
+                                balance = 0.0,
+                                kind = "sales",
+                                receipt = receipt,
+                                currency = l.currency,
+                                units = if (isFxStored || l.currency != base) l.amount else null,
+                                rate = if (isFxStored || l.currency != base) lRate else null
+                            )
+                        )
+                    }
+                }
+                if (!isPay) recomputeSellerSalesBalance(acc)
             }
             validLines.forEach { l ->
+                val partyName = if (!isPay) cleanSender.ifBlank { acc.name } else cleanReceiver.ifBlank { acc.name }
+                val extra = listOfNotNull(
+                    cleanNote.takeIf { it.isNotBlank() },
+                    cleanRef.takeIf { it.isNotBlank() }?.let { "حوالة $it" }
+                ).joinToString(" — ")
                 if (l.currency == base) {
+                    val lineRef = formatCashVoucherRef(
+                        isReceipt = !isPay,
+                        partyName = partyName,
+                        amount = l.amount,
+                        currency = l.currency,
+                        rate = null,
+                        extraNote = extra
+                    )
                     st.cash.add(
                         CashTransaction(
-                            date = date, type = type, ref = cashRef,
+                            date = date, type = type, ref = lineRef,
                             amount = -l.amount,
                             boxId = boxId, currency = l.currency, vid = vid, receipt = receipt
                         )
                     )
                 } else {
                     val lot = currencyLotsFor(st, boxId, l.currency)
-                    val useRate = if (lot.units > 0.0) lot.rate else l.rate
+                    val useRate = if (accountRate != null && accountRate > 0.0) l.rate else if (lot.units > 0.0) lot.rate else l.rate
                     val cost = round2(useRate * l.amount)
+                    val lineRef = formatCashVoucherRef(
+                        isReceipt = !isPay,
+                        partyName = partyName,
+                        amount = l.amount,
+                        currency = l.currency,
+                        rate = l.rate,
+                        extraNote = extra
+                    )
                     st.cash.add(
                         CashTransaction(
-                            date = date, type = type, ref = "$cashRef (تكلفة ${round2(useRate)})",
+                            date = date, type = type, ref = lineRef,
                             amount = -cost, boxId = boxId, currency = l.currency,
                             units = -l.amount, rate = l.rate, cost = cost, vid = vid, receipt = receipt
                         )
@@ -2205,6 +2468,67 @@ object StoreRepository {
         return null
     }
 
+    fun updateCashTxn(
+        target: CashTransaction,
+        newDate: String,
+        newRef: String,
+        newAmountAbs: Double,
+        newRate: Double? = null
+    ): String? {
+        if (newAmountAbs <= 0.0) return "أدخل مبلغاً صحيحاً"
+        val ok = updateInternal { st ->
+            val idx = st.cash.indexOfFirst { it === target }
+                .takeIf { it >= 0 }
+                ?: st.cash.indexOfFirst {
+                    it.boxId == target.boxId &&
+                        it.date == target.date &&
+                        it.type == target.type &&
+                        it.ref == target.ref &&
+                        it.amount == target.amount &&
+                        it.currency == target.currency &&
+                        it.vid == target.vid &&
+                        it.invoiceId == target.invoiceId
+                }
+            if (idx < 0) return@updateInternal
+            val item = st.cash[idx]
+            val sign = if (item.amount < 0.0) -1.0 else 1.0
+            item.date = newDate.trim().ifBlank { item.date }
+            item.ref = newRef.trim()
+            if (item.units != null) {
+                val effRate = (newRate ?: item.rate ?: 1.0).takeIf { it > 0.0 } ?: 1.0
+                val unitSign = if ((item.units ?: 0.0) < 0.0) -1.0 else 1.0
+                val newUnits = round2(newAmountAbs) * unitSign
+                val newBase = round2(newAmountAbs * effRate)
+                item.units = newUnits
+                item.rate = effRate
+                item.cost = newBase
+                item.amount = newBase * sign
+            } else {
+                item.amount = round2(newAmountAbs) * sign
+            }
+        }
+        return if (ok) null else lastLicenseBlockMsg
+    }
+
+    fun deleteCashTxn(target: CashTransaction): String? {
+        val ok = updateInternal { st ->
+            val idx = st.cash.indexOfFirst { it === target }
+                .takeIf { it >= 0 }
+                ?: st.cash.indexOfFirst {
+                    it.boxId == target.boxId &&
+                        it.date == target.date &&
+                        it.type == target.type &&
+                        it.ref == target.ref &&
+                        it.amount == target.amount &&
+                        it.currency == target.currency &&
+                        it.vid == target.vid &&
+                        it.invoiceId == target.invoiceId
+                }
+            if (idx >= 0) st.cash.removeAt(idx)
+        }
+        return if (ok) null else lastLicenseBlockMsg
+    }
+
     // ===== Seller Branch System (#accountBranches & #controlPage, data.js lines 1068-1611 + ui.js 282-298) =====
     data class SellerDayRow(
         val date: String,
@@ -2811,6 +3135,7 @@ object StoreRepository {
                 return@update
             }
             val ts = System.currentTimeMillis().toString().takeLast(6)
+            val newYemeni = accountKindCurrency(st, "customer")
             // 1. حوالات المبيعات -> لكم (debit +) — updates main seller balance
             c.transactions.add(
                 AccountTxn(
@@ -2822,7 +3147,8 @@ object StoreRepository {
                     credit = 0.0,
                     balance = 0.0,
                     ref = "تحويل من قسم الأرباح (لكم)",
-                    kind = "sales"
+                    kind = "sales",
+                    currency = newYemeni
                 )
             )
             // 2. الأرباح والسحوبات قسم البياع -> عليكم (credit -) — honorary on p2
@@ -2836,7 +3162,8 @@ object StoreRepository {
                     credit = cleanAmt,
                     balance = 0.0,
                     ref = "تحويل إلى حوالات المبيعات (عليكم)",
-                    kind = "p2"
+                    kind = "p2",
+                    currency = newYemeni
                 )
             )
             recomputeSellerSalesBalance(c)
@@ -2875,6 +3202,7 @@ object StoreRepository {
                 return@update
             }
             val ts = System.currentTimeMillis()
+            val newYemeni = accountKindCurrency(st, "customer")
             // 1. حسابات الأرباح والسحوبات للمورد والبياع -> عليكم (credit -)
             partner.balance = round2(partner.balance - cleanAmt)
             partner.transactions.add(
@@ -2886,7 +3214,8 @@ object StoreRepository {
                     debit = 0.0,
                     credit = cleanAmt,
                     balance = partner.balance,
-                    ref = "حوالات المبيعات — ${customer.name}"
+                    ref = "حوالات المبيعات — ${customer.name}",
+                    currency = accountKindCurrency(st, "profitPartner")
                 )
             )
             // 2. حوالات المبيعات -> لكم (debit +) — updates main seller balance
@@ -2900,7 +3229,8 @@ object StoreRepository {
                     credit = 0.0,
                     balance = 0.0,
                     ref = "من ${partner.name} (لكم)",
-                    kind = "sales"
+                    kind = "sales",
+                    currency = newYemeni
                 )
             )
             recomputeSellerSalesBalance(customer)
@@ -2939,6 +3269,7 @@ object StoreRepository {
                 return@update
             }
             val ts = System.currentTimeMillis()
+            val newYemeni = accountKindCurrency(st, "customer")
             // 1. حساب الإجارات -> عليكم (credit -)
             rentOwner.balance = round2(rentOwner.balance - cleanAmt)
             rentOwner.transactions.add(
@@ -2950,7 +3281,8 @@ object StoreRepository {
                     debit = 0.0,
                     credit = cleanAmt,
                     balance = rentOwner.balance,
-                    ref = "حوالات المبيعات — ${customer.name}"
+                    ref = "حوالات المبيعات — ${customer.name}",
+                    currency = accountKindCurrency(st, "rentOwner")
                 )
             )
             recomputeLedger(rentOwner)
@@ -2966,7 +3298,8 @@ object StoreRepository {
                     credit = 0.0,
                     balance = 0.0,
                     ref = "إلى ${rentOwner.name} (لكم)",
-                    kind = "sales"
+                    kind = "sales",
+                    currency = newYemeni
                 )
             )
             recomputeSellerSalesBalance(customer)
@@ -3243,19 +3576,40 @@ object StoreRepository {
             val partnerDebit = if (isFor) 0.0 else baseAmount
             val partnerCredit = if (isFor) baseAmount else 0.0
 
+            val isFx = !matchesCashCurrency(effectiveCur, baseCur, st.currencies) &&
+                (kotlin.math.abs(cleanRate - 1.0) > 1e-6 || canonicalCurrencyKey(effectiveCur) !in setOf("yer_old", "yer_new"))
+            val customerRefNote = formatCashVoucherRef(
+                isReceipt = isFor,
+                partyName = partner.name,
+                amount = amount,
+                currency = effectiveCur,
+                rate = if (isFx) cleanRate else null,
+                extraNote = baseDesc
+            )
+            val partnerRefNote = formatCashVoucherRef(
+                isReceipt = !isFor,
+                partyName = customer.name,
+                amount = amount,
+                currency = effectiveCur,
+                rate = if (isFx) cleanRate else null,
+                extraNote = baseDesc
+            )
             // Profit/withdrawals sections (p1/p2) stay honorary on the seller's main balance (which reflects only sales remittances).
             customer.transactions.add(
                 AccountTxn(
                     id = "PP-C-$ts",
                     date = cleanDate,
                     type = txnType,
-                    note = fullNote,
+                    note = customerRefNote,
                     debit = profitDebit,
                     credit = profitCredit,
                     balance = 0.0,
                     ref = "مع ${partner.name}",
                     kind = controlKind,
-                    receipt = receipt
+                    receipt = receipt,
+                    currency = effectiveCur,
+                    units = if (isFx) amount else null,
+                    rate = if (isFx) cleanRate else null
                 )
             )
             recomputeSellerSalesBalance(customer)
@@ -3266,12 +3620,15 @@ object StoreRepository {
                     id = "PP-P-$ts",
                     date = cleanDate,
                     type = txnType,
-                    note = fullNote,
+                    note = partnerRefNote,
                     debit = partnerDebit,
                     credit = partnerCredit,
                     balance = partner.balance,
                     ref = "$sectionTitle — ${customer.name}",
-                    receipt = receipt
+                    receipt = receipt,
+                    currency = effectiveCur,
+                    units = if (isFx) amount else null,
+                    rate = if (isFx) cleanRate else null
                 )
             )
         }

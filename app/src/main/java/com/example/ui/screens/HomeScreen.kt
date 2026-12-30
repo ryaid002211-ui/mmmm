@@ -50,7 +50,8 @@ fun HomeScreen(
     onOpenRemit: (String) -> Unit,
     onOpenXfer: () -> Unit,
     onOpenRentDistribute: () -> Unit,
-    onOpenReceiveFromProfit: () -> Unit = {}
+    onOpenReceiveFromProfit: () -> Unit = {},
+    onOpenSendProfit: (String) -> Unit = {}
 ) {
     Column(
         modifier = Modifier
@@ -63,6 +64,7 @@ fun HomeScreen(
         // Top Quick Actions Grid (2 rows × 3 columns, strictly equal height per row regardless of font)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             var payMenuExpanded by remember { mutableStateOf(false) }
+            var sendMenuExpanded by remember { mutableStateOf(false) }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -72,8 +74,106 @@ fun HomeScreen(
                 QuickActionButton("اسم الشروات", Modifier.weight(1f).fillMaxHeight().testTag("quick_items")) {
                     onNavigate("items")
                 }
-                QuickActionButton("حسابات الأرباح", Modifier.weight(1f).fillMaxHeight().testTag("quick_profit_accounts")) {
-                    StoreRepository.showToast("قريباً")
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    QuickActionButton(
+                        text = "ارسال",
+                        modifier = Modifier.fillMaxSize().testTag("quick_send_menu"),
+                        showDropdownArrow = true
+                    ) {
+                        sendMenuExpanded = true
+                    }
+                    DropdownMenu(
+                        expanded = sendMenuExpanded,
+                        onDismissRequest = { sendMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_supplier_profit"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.LocalShipping,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "ارسال الارباح قسم المورد من تفصيل البياعين الي حسابات الارباح",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            onClick = {
+                                sendMenuExpanded = false
+                                onOpenSendProfit("p1")
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        DropdownMenuItem(
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_seller_profit"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "ارسال الارباح قسم البياع من تفاصيل البياعين الي حساب الارباح للبياع",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            onClick = {
+                                sendMenuExpanded = false
+                                onOpenSendProfit("p2")
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        DropdownMenuItem(
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_profit_withdraw_seller"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Payments,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "ارسال سحب ارباح علئ البياع من الصرافه",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            onClick = {
+                                sendMenuExpanded = false
+                                onOpenRemit("profitPartnerSeller")
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        DropdownMenuItem(
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_profit_withdraw_supplier"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "ارسال سحب ارباح علئ المورد من الصرافه",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            onClick = {
+                                sendMenuExpanded = false
+                                onOpenRemit("profitPartnerSupplier")
+                            }
+                        )
+                    }
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     QuickActionButton(
@@ -88,7 +188,29 @@ fun HomeScreen(
                         onDismissRequest = { payMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("quick_pay_supplier"),
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_rent_from_customer"),
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Groups,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            },
+                            text = {
+                                Text(
+                                    text = "تسديد الاجارات الجديدة من حساب بياع الئ صاحب النقل",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
+                            onClick = {
+                                payMenuExpanded = false
+                                onNavigate("rentDistribute")
+                            }
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                        DropdownMenuItem(
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_supplier_from_cashbox"),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.LocalShipping,
@@ -96,14 +218,21 @@ fun HomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
-                            text = { Text("تسديد لمورد", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text(
+                                    text = "تسديد الرعوي من البرقه",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
                             onClick = {
                                 payMenuExpanded = false
                                 onOpenRemit("supplier")
                             }
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("quick_pay_rent"),
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_rent_from_cashbox"),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.ReceiptLong,
@@ -111,14 +240,21 @@ fun HomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
-                            text = { Text("تسديد اجارات", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text(
+                                    text = "تسديد السرعات من سرعه الئ صاحب الانقاذ",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
                             onClick = {
                                 payMenuExpanded = false
                                 onOpenRemit("rentOwner")
                             }
                         )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("quick_pay_expense"),
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_expense_from_cashbox"),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.AccountBalanceWallet,
@@ -126,7 +262,13 @@ fun HomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
-                            text = { Text("تسديد مصروف", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text(
+                                    text = "تسديد المخارجات من تسديده الئ حسابات العمال تضامن",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
                             onClick = {
                                 payMenuExpanded = false
                                 onOpenRemit("expense")
@@ -161,7 +303,7 @@ fun HomeScreen(
                         onDismissRequest = { receiveMenuExpanded = false }
                     ) {
                         DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("quick_receive_customer"),
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_receive_customer"),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Groups,
@@ -169,14 +311,20 @@ fun HomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
-                            text = { Text("استلام من بياع", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text(
+                                    text = "استلام بيع اسبوعي من البياع الي الصرافه",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
                             onClick = {
                                 receiveMenuExpanded = false
                                 onOpenRemit("customer")
                             }
                         )
                         DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("quick_receive_from_profit"),
+                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_receive_from_profit"),
                             leadingIcon = {
                                 Icon(
                                     imageVector = Icons.Rounded.Payments,
@@ -184,7 +332,13 @@ fun HomeScreen(
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
-                            text = { Text("خصم من الربح", fontWeight = FontWeight.Bold) },
+                            text = {
+                                Text(
+                                    text = "تسجيل بيع اسبوعي سحب علئ البياع",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.5.sp
+                                )
+                            },
                             onClick = {
                                 receiveMenuExpanded = false
                                 onOpenReceiveFromProfit()
@@ -256,7 +410,7 @@ fun HomeScreen(
                 .fillMaxWidth()
                 .testTag("launcher_cashboxes_unified"),
             minHeight = 112.dp,
-            onClick = { onNavigate("cashboxes") }
+            onClick = { onNavigate("cashboxesSouth") }
         )
         Spacer(modifier = Modifier.height(16.dp))
     }

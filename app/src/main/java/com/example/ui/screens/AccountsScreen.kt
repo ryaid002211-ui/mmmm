@@ -20,6 +20,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CalendarToday
@@ -35,6 +36,10 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.rounded.Apartment
+import androidx.compose.material.icons.rounded.Engineering
+import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -66,6 +72,7 @@ fun AccountsHubScreen(
     onOpenSuppliers: () -> Unit,
     onOpenRentAccounts: () -> Unit,
     onOpenExpenseOwners: () -> Unit,
+    onOpenProfitAccounts: () -> Unit = {},
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
@@ -73,74 +80,158 @@ fun AccountsHubScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .verticalScroll(rememberScrollState())
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Row 1: Full-width hero card (حسابات التفصيل للبياعين)
+        AccountHubIconCard(
+            icon = Icons.Rounded.Groups,
+            iconTint = MaterialTheme.colorScheme.primary,
+            badgeBg = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            title = "حسابات التفصيل للبياعين",
+            subtitle = "أرصدة، مستحقات وحركات البياعين",
+            isHero = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 148.dp)
+                .testTag("accounts_hub_customers"),
+            onClick = onOpenCustomers
+        )
+
+        // Row 2: الرعية | الاجارات جديد
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            GoldBorderCard(
-                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
-                onClick = onOpenCustomers
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("👥", fontSize = 36.sp)
-                    Text("حسابات البياعين", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    Text("أرصدة، مستحقات وحركات البياعين", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-            }
-            GoldBorderCard(
-                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
+            AccountHubIconCard(
+                icon = Icons.Rounded.Inventory2,
+                iconTint = WarnAmber,
+                badgeBg = WarnContainer,
+                title = "حسابات الرعية",
+                subtitle = "الأرصدة والسداد وفواتير المشتريات",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = 152.dp)
+                    .testTag("accounts_hub_suppliers"),
                 onClick = onOpenSuppliers
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("📦", fontSize = 36.sp)
-                    Text("حسابات الرعية", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    Text("الأرصدة والسداد وفواتير المشتريات", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-            }
+            )
+            AccountHubIconCard(
+                icon = Icons.Rounded.Apartment,
+                iconTint = NavNavy,
+                badgeBg = NavNavy.copy(alpha = 0.10f),
+                title = "حسابات الاجارات جديد",
+                subtitle = "إدارة ومتابعة حسابات الإجارات",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = 152.dp)
+                    .testTag("accounts_hub_rent"),
+                onClick = onOpenRentAccounts
+            )
         }
+
+        // Row 3: الارباح للمورد والبياعين | المصروفات للعمال والمواد
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Max),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            GoldBorderCard(
-                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
-                onClick = onOpenRentAccounts
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("🏢", fontSize = 36.sp)
-                    Text("حسابات الاجارات جديد", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
-                    Text("إدارة ومتابعة حسابات الإجارات", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
-            }
-            GoldBorderCard(
-                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
+            AccountHubIconCard(
+                icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                iconTint = GreenSuccess,
+                badgeBg = GreenContainer,
+                title = "حسابات الارباح للمورد والبياعين",
+                subtitle = "إدارة ومتابعة حسابات الأرباح",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = 152.dp)
+                    .testTag("accounts_hub_profits"),
+                onClick = onOpenProfitAccounts
+            )
+            AccountHubIconCard(
+                icon = Icons.Rounded.Engineering,
+                iconTint = GoldAccent,
+                badgeBg = GoldAccent.copy(alpha = 0.14f),
+                title = "حسابات المصروفات للعمال والمواد",
+                subtitle = "تسجيل ومتابعة مصروفات العمال والمواد",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .heightIn(min = 152.dp)
+                    .testTag("accounts_hub_expenses"),
                 onClick = onOpenExpenseOwners
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountHubIconCard(
+    icon: ImageVector,
+    iconTint: Color,
+    badgeBg: Color,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isHero: Boolean = false
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 2.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isHero) 20.dp else 12.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(if (isHero) 64.dp else 54.dp)
+                    .clip(RoundedCornerShape(if (isHero) 20.dp else 16.dp))
+                    .background(badgeBg)
+                    .border(
+                        width = 1.dp,
+                        color = iconTint.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(if (isHero) 20.dp else 16.dp)
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("👷", fontSize = 36.sp)
-                    Text("حسابات المصروفات للعمال والمواد", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, textAlign = TextAlign.Center)
-                    Text("تسجيل ومتابعة مصروفات العمال والمواد", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(if (isHero) 36.dp else 30.dp)
+                )
             }
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = title,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (isHero) 16.5.sp else 13.5.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                lineHeight = if (isHero) 22.sp else 19.sp
+            )
+            Spacer(modifier = Modifier.height(5.dp))
+            Text(
+                text = subtitle,
+                fontSize = if (isHero) 12.5.sp else 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                lineHeight = 16.sp
+            )
         }
     }
 }
@@ -342,11 +433,11 @@ fun AccountsScreen(
     var deleteAccountConfirm by remember { mutableStateOf<Account?>(null) }
 
     val pageTitle = when (kind) {
-        "customer" -> "حسابات البياعين"
+        "customer" -> "حسابات التفصيل للبياعين"
         "supplier" -> "حسابات الرعية"
         "expenseOwner" -> "حسابات المصروفات للعمال والمواد"
         "rentOwner" -> "حسابات الاجارات جديد"
-        "profitPartner" -> "حسابات الارباح للرعية والبياع"
+        "profitPartner" -> "حسابات الارباح للمورد والبياعين"
         "generalAccount" -> "الحسابات الخصوصية"
         else -> "الحسابات"
     }
@@ -1033,7 +1124,7 @@ fun AccountsScreen(
                 })
             }
         }
-        LongPressSheetDialog(
+        ModalActionDialog(
             title = pageTitle,
             items = menuItems,
             onDismiss = { showBottomMenu = false }
@@ -1150,7 +1241,7 @@ fun AccountsScreen(
             StoreRepository.showToast("لا توجد أماكن أخرى")
             folderPickRequest = null
         } else {
-            LongPressSheetDialog(
+            ModalActionDialog(
                 title = if (mode == "copy") "نسخ الحساب إلى مكان" else "نقل الحساب إلى مكان",
                 items = others.map { f ->
                     LpSheetItem("📁", f.name) {
@@ -1436,7 +1527,8 @@ fun AccountsScreen(
                                 credit = if (isDebit) 0.0 else amt,
                                 balance = acc.balance,
                                 ref = tid,
-                                kind = if (kind == "customer") "sales" else ""
+                                kind = if (kind == "customer") "sales" else "",
+                                currency = StoreRepository.accountKindCurrency(st, kind)
                             )
                         )
                         if (kind == "customer") StoreRepository.recomputeSellerSalesBalance(acc)

@@ -349,7 +349,7 @@ fun PurchasesScreen(
                                         )
                                         sup.balance = round2(sup.balance + dueAmount)
                                         sup.transactions.add(
-                                            AccountTxn(ref, date, "فاتورة شراء", detailNote, dueAmount, 0.0, sup.balance, ref)
+                                            AccountTxn(ref, date, "فاتورة شراء", detailNote, dueAmount, 0.0, sup.balance, ref, currency = base)
                                         )
                                     }
                                 }

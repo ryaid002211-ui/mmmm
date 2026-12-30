@@ -54,7 +54,7 @@ private val ProfitRed = Color(0xFFC0392B)
 
 @Composable
 fun SendProfitToPartnerDialog(
-    customer: Account,
+    customer: Account?,
     controlKind: String, // "p1" or "p2"
     store: YafaceStore,
     onSaved: () -> Unit,
@@ -69,6 +69,10 @@ fun SendProfitToPartnerDialog(
         val main = store.profitPartnerFolders.filter { isMainFolderName(it.name) }
         nonMain + main
     }
+
+    var selectedCustomerId by remember(customer?.id) { mutableStateOf(customer?.id) }
+    var customerMenuOpen by remember { mutableStateOf(false) }
+    val activeCustomer = customer ?: store.customers.find { it.id == selectedCustomerId }
 
     var selectedFolderId by remember(store.profitPartnerFolders) { mutableStateOf<String?>(null) }
     var folderMenuOpen by remember { mutableStateOf(false) }
@@ -137,9 +141,9 @@ fun SendProfitToPartnerDialog(
     val badgeLine2 = remember(dateIso) { dateIso.replace('-', '/') }
 
     val sectionSubtitle = if (controlKind == "p1") {
-        "من الأرباح والسحوبات (قسم المورد) — ${customer.name}"
+        "من الأرباح والسحوبات (قسم المورد)" + (activeCustomer?.name?.let { " — $it" } ?: "")
     } else {
-        "من الأرباح والسحوبات (قسم البياع) — ${customer.name}"
+        "من الأرباح والسحوبات (قسم البياع)" + (activeCustomer?.name?.let { " — $it" } ?: "")
     }
 
     Dialog(
@@ -219,6 +223,83 @@ fun SendProfitToPartnerDialog(
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
+                    if (customer == null) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .clickable { customerMenuOpen = true }
+                                    .testTag("send_profit_customer_picker"),
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = BorderStroke(
+                                    1.2.dp,
+                                    if (activeCustomer != null) ProfitBlue else Color(0xFF334155)
+                                )
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = activeCustomer?.name ?: "اختر حساب البياع *",
+                                        fontSize = 15.sp,
+                                        fontWeight = if (activeCustomer != null) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (activeCustomer != null) Color(0xFF0F172A) else Color(0xFF64748B),
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDropDown,
+                                        contentDescription = "فتح قائمة البياعين",
+                                        tint = Color(0xFF334155)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = customerMenuOpen,
+                                onDismissRequest = { customerMenuOpen = false }
+                            ) {
+                                if (store.customers.isEmpty()) {
+                                    DropdownMenuItem(
+                                        text = { Text("لا توجد حسابات بياعين بعد") },
+                                        onClick = { customerMenuOpen = false }
+                                    )
+                                } else {
+                                    store.customers.forEach { cust ->
+                                        val bal = StoreRepository.sellerControlBalance(cust, controlKind)
+                                        DropdownMenuItem(
+                                            text = {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(cust.name, fontWeight = FontWeight.Bold)
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(
+                                                        text = StoreRepository.fmt(abs(bal)),
+                                                        fontSize = 12.sp,
+                                                        color = if (bal >= 0) ProfitGreen else ProfitRed
+                                                    )
+                                                }
+                                            },
+                                            onClick = {
+                                                selectedCustomerId = cust.id
+                                                customerMenuOpen = false
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // Folder Dropdown (تحديد المكان)
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Surface(
@@ -729,6 +810,11 @@ fun SendProfitToPartnerDialog(
                     ) {
                         Button(
                             onClick = {
+                                val cust = activeCustomer
+                                if (cust == null) {
+                                    StoreRepository.showToast("اختر حساب البياع أولاً")
+                                    return@Button
+                                }
                                 if (selectedFolderId == null) {
                                     StoreRepository.showToast("حدد المكان أولاً")
                                     return@Button
@@ -739,7 +825,7 @@ fun SendProfitToPartnerDialog(
                                     return@Button
                                 }
                                 val err = StoreRepository.sendProfitToPartnerAccount(
-                                    customerId = customer.id,
+                                    customerId = cust.id,
                                     controlKind = controlKind,
                                     partnerAccountId = targetId,
                                     amount = amountVal,

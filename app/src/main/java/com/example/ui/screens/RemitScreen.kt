@@ -44,12 +44,26 @@ fun RemitScreen(
     val clipboard = LocalClipboardManager.current
     val store by StoreRepository.store.collectAsState()
 
-    val accKind = if (kind == "expense") "expenseOwner" else kind
-    val allAccounts = StoreRepository.accountList(store, accKind)
+    val partnerRoleFilter = when (kind) {
+        "profitPartnerSeller" -> "seller"
+        "profitPartnerSupplier" -> "supplier"
+        else -> null
+    }
+    val accKind = when (kind) {
+        "expense" -> "expenseOwner"
+        "profitPartnerSeller", "profitPartnerSupplier" -> "profitPartner"
+        else -> kind
+    }
+    val allAccounts = remember(store, accKind, partnerRoleFilter) {
+        val list = StoreRepository.accountList(store, accKind)
+        if (partnerRoleFilter != null) list.filter { it.partnerRole == partnerRoleFilter } else list
+    }
     val title = when (kind) {
         "supplier" -> "تسديد لمورد"
         "rentOwner" -> "تسديد اجارات"
         "profitPartner" -> "تسديد أرباح"
+        "profitPartnerSeller" -> "سحب أرباح على البياع من الصرافة"
+        "profitPartnerSupplier" -> "سحب أرباح على المورد من الصرافة"
         "customer" -> "استلام بيع"
         else -> "تسديد مخروج"
     }
@@ -57,7 +71,13 @@ fun RemitScreen(
     val initialBox = initialBoxId?.let { id -> store.cashboxes.find { it.id == id } }
     var scope by remember {
         mutableStateOf(
-            initialBox?.scope ?: if (kind == "customer" || kind == "rentOwner") "south" else "main"
+            initialBox?.scope ?: if (
+                kind == "customer" ||
+                kind == "rentOwner" ||
+                kind == "profitPartner" ||
+                kind == "profitPartnerSeller" ||
+                kind == "profitPartnerSupplier"
+            ) "south" else "main"
         )
     }
     val scopeBoxes = store.cashboxes.filter { it.scope == scope }
@@ -99,9 +119,19 @@ fun RemitScreen(
         val cur = currencies.find { it.name == pickedCurrency }
         mutableStateOf(
             if (pickedCurrency == base) "1"
-            else StoreRepository.fmt(cur?.rate?.takeIf { it > 0 } ?: 1.0)
+            else StoreRepository.fmtPlainNum(cur?.rate?.takeIf { it > 0 } ?: 1.0)
         )
     }
+    var accountRateStr by remember(pickedCurrency, scope, selectedAccountId) {
+        val cur = currencies.find { it.name == pickedCurrency }
+        mutableStateOf(
+            if (pickedCurrency == base) "1"
+            else StoreRepository.fmtPlainNum(cur?.rate?.takeIf { it > 0 } ?: 1.0)
+        )
+    }
+    val isSouthSaudiSupplierOrExpense = scope == "south" &&
+        StoreRepository.canonicalCurrencyKey(pickedCurrency) == "sar" &&
+        (kind == "supplier" || kind == "expense" || kind == "expenseOwner")
     var feeStr by remember { mutableStateOf("") }
     var noteStr by remember { mutableStateOf("") }
     var senderStr by remember { mutableStateOf("") }
@@ -129,7 +159,9 @@ fun RemitScreen(
     val feeCurLabel = StoreRepository.currencyLabel(feeCurrency, store.currencies)
     val amountVal = amountStr.toDoubleOrNull() ?: 0.0
     val rateVal = if (pickedCurrency == base) 1.0 else (rateStr.toDoubleOrNull() ?: 0.0)
+    val accountRateVal = if (isSouthSaudiSupplierOrExpense) (accountRateStr.toDoubleOrNull() ?: 0.0) else rateVal
     val totalInBase = round2(amountVal * rateVal)
+    val totalInAccount = round2(amountVal * accountRateVal)
 
     val accountBalance = selectedAccount?.balance ?: 0.0
     val balanceBannerText = when {
@@ -155,9 +187,15 @@ fun RemitScreen(
         }
         val amt = amountStr.toDoubleOrNull() ?: 0.0
         val rt = if (pickedCurrency == base) 1.0 else (rateStr.toDoubleOrNull() ?: 0.0)
-        val feeVal = feeStr.toDoubleOrNull() ?: 0.0
+        val accRt = if (isSouthSaudiSupplierOrExpense) (accountRateStr.toDoubleOrNull() ?: 0.0) else null
+        if (isSouthSaudiSupplierOrExpense && (rt <= 0.0 || (accRt ?: 0.0) <= 0.0)) {
+            StoreRepository.showToast("أدخل سعر الاحتساب على الصندوق وسعر الاحتساب على الحساب")
+            return@save
+        }
+        val feeVal = if (kind == "customer") 0.0 else (feeStr.toDoubleOrNull() ?: 0.0)
+        val remitSaveKind = if (kind == "profitPartnerSeller" || kind == "profitPartnerSupplier") "profitPartner" else kind
         val err = StoreRepository.saveRemit(
-            kind = kind,
+            kind = remitSaveKind,
             scope = scope,
             accountId = acc.id,
             boxId = box.id,
@@ -170,7 +208,8 @@ fun RemitScreen(
             receipt = receiptDataUrl,
             note = noteStr,
             fee = feeVal,
-            feeCurrency = feeCurrency
+            feeCurrency = feeCurrency,
+            accountRate = accRt
         )
         if (err != null) StoreRepository.showToast(err)
         else {
@@ -420,7 +459,91 @@ fun RemitScreen(
                 }
             }
 
-            if (pickedCurrency != base) {
+            if (isSouthSaudiSupplierOrExpense) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFFFF8E1),
+                    border = BorderStroke(1.dp, RemitOrange.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "سعر الاحتساب على الصندوق ($baseLbl):",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RemitTextDark
+                            )
+                            BasicTextField(
+                                value = rateStr,
+                                onValueChange = { rateStr = it.toEnglishDigits() },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = TextStyle(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = RemitHeaderBlue,
+                                    textAlign = TextAlign.Center
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(Color.White, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("remit_box_rate_input")
+                            )
+                            Text(
+                                text = "= ${StoreRepository.fmtAmount(totalInBase, base)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RemitHeaderBlue
+                            )
+                        }
+                        HorizontalDivider(color = RemitOrange.copy(alpha = 0.25f))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "سعر الاحتساب على الحساب ($accountCurLabel):",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = RemitTextDark
+                            )
+                            BasicTextField(
+                                value = accountRateStr,
+                                onValueChange = { accountRateStr = it.toEnglishDigits() },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                textStyle = TextStyle(
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = RemitGreen,
+                                    textAlign = TextAlign.Center
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(Color.White, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                                    .testTag("remit_account_rate_input")
+                            )
+                            Text(
+                                text = "= ${StoreRepository.fmtAmount(totalInAccount, accountCur)}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = RemitGreen
+                            )
+                        }
+                    }
+                }
+            } else if (pickedCurrency != base) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
                     color = Color(0xFFFFF8E1),
@@ -465,7 +588,8 @@ fun RemitScreen(
                 }
             }
 
-            // Commission row
+            // Commission row (hidden on receipt screen / استلام)
+            if (kind != "customer") {
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = Color.White,
@@ -520,6 +644,7 @@ fun RemitScreen(
                         }
                     }
                 }
+            }
             }
 
             OpIconTextRow(
@@ -636,7 +761,7 @@ fun RemitScreen(
         val isProfitPartner = accKind == "profitPartner"
         var chosenFolderId by remember { mutableStateOf("") }
         var folderError by remember { mutableStateOf(false) }
-        var chosenPartnerRole by remember { mutableStateOf("") }
+        var chosenPartnerRole by remember { mutableStateOf(partnerRoleFilter ?: "") }
         var partnerRoleError by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { showAddAccountDialog = false },

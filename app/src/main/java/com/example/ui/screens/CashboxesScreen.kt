@@ -341,7 +341,7 @@ fun CashboxesScreen(
                 }
             }
 
-            // Bottom scope switcher matching attached mockup: الصرافين شمال | الصرافين جنوب
+            // Bottom scope switcher: الصرافين جنوب | الصرافين شمال
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
@@ -356,19 +356,6 @@ fun CashboxesScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CashboxScopeTab(
-                        label = "الصرافين شمال",
-                        selected = activeScope != "south",
-                        testTag = "cashboxes_tab_north",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            if (activeScope != "main") {
-                                activeScope = "main"
-                                filterMode = null
-                                activeBoxId = null
-                            }
-                        }
-                    )
-                    CashboxScopeTab(
                         label = "الصرافين جنوب",
                         selected = activeScope == "south",
                         testTag = "cashboxes_tab_south",
@@ -381,295 +368,33 @@ fun CashboxesScreen(
                             }
                         }
                     )
+                    CashboxScopeTab(
+                        label = "الصرافين شمال",
+                        selected = activeScope != "south",
+                        testTag = "cashboxes_tab_north",
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (activeScope != "main") {
+                                activeScope = "main"
+                                filterMode = null
+                                activeBoxId = null
+                            }
+                        }
+                    )
                 }
             }
         } else {
-            // ===== CASHBOX DETAIL VIEW (matching screenshot 61d0832f & style.css lines 393-406) =====
-            val boxTxns = store.cash.filter { it.boxId == activeBox.id }
-            val ledgerRows = remember(boxTxns, activeBox.opening) {
-                var running = activeBox.opening
-                boxTxns.map { t ->
-                    running = round2(running + t.amount)
-                    t to running
-                }.reversed()
-            }
-            val totalFxDiff = remember(boxTxns) {
-                round2(boxTxns.filter { it.type.contains("فارق صرف") }.sumOf { it.amount })
-            }
-            val allCurTotal = StoreRepository.cashboxBalance(store, activeBox.id)
-
-            // Detail header unified with active app theme
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 4.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(themeHeaderBrush())
-                        .statusBarsPadding()
-                        .padding(horizontal = 6.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    IconButton(
-                        onClick = { activeBoxId = null },
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = Color.White
-                        )
-                    }
-                    Text(
-                        text = activeBox.name,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 14.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.weight(1f)
-                    )
-                    // 6 compact square gold-bordered icon+label buttons
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        CashboxTopActionBtn("↔", "خارجي") { onOpenXfer(activeBox.id) }
-                        CashboxTopActionBtn("📥", "توريد") { onOpenRemit("customer", activeBox.id) }
-                        CashboxTopActionBtn("💼", "حوالة") { hawalaChoiceBoxId = activeBox.id }
-                        CashboxTopActionBtn("💱", "صرف") { onOpenExchange(activeBox.id) }
-                        CashboxTopActionBtn("⇄", "ترحيل") { onOpenBoxTransfer(activeBox.id) }
-                        CashboxTopActionBtn("🖨️", "طباعة") {
-                            showPrintOptionsDialog = true
-                        }
-                    }
-                }
-            }
-
-            // Detail Body (Cream background #F4EFDF)
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Horizontal Multi-Currency Summary Strip matching reference design
-                item {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("cashbox_currency_strip"),
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.5.dp, Color(0xFF334155)),
-                        shadowElevation = 0.dp
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .height(IntrinsicSize.Min)
-                                .padding(horizontal = 6.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            val isSouthBox = activeBox.scope == "south"
-                            val stripCurrencies = store.currencies.filter { cur ->
-                                val nameTrim = cur.name.trim()
-                                val symTrim = cur.symbol.trim()
-                                val isOldYemeni = nameTrim == "يمني قديم" || symTrim == "ي.ق"
-                                val isNewYemeni = nameTrim == "يمني جديد" || symTrim == "ي.ج"
-                                if (isSouthBox) !isOldYemeni else !isNewYemeni
-                            }
-                            stripCurrencies.forEachIndexed { idx, cur ->
-                                val cIn = round2(boxTxns.filter {
-                                    if (cur.name == base) (it.currency.isBlank() || it.currency == base) && it.units == null && it.amount > 0
-                                    else it.currency == cur.name && (it.units ?: 0.0) > 0
-                                }.sumOf { if (cur.name == base) it.amount else (it.units ?: 0.0) })
-                                val cOut = round2(boxTxns.filter {
-                                    if (cur.name == base) (it.currency.isBlank() || it.currency == base) && it.units == null && it.amount < 0
-                                    else it.currency == cur.name && (it.units ?: 0.0) < 0
-                                }.sumOf { if (cur.name == base) -it.amount else -(it.units ?: 0.0) })
-                                val net = StoreRepository.boxCurrencyBalance(store, activeBox.id, cur.name)
-                                val sym = cur.displayLabel()
-                                val colTitle = if (sym.isNotBlank() && sym != cur.name.trim()) "${cur.name} ($sym)" else cur.name
-
-                                if (idx > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxHeight()
-                                            .padding(vertical = 4.dp)
-                                            .width(1.dp)
-                                            .background(Color(0xFFE2E8F0))
-                                    )
-                                }
-                                CurrencyStripColumn(
-                                    title = colTitle,
-                                    inAmount = StoreRepository.fmt(cIn),
-                                    outAmount = StoreRepository.fmt(cOut),
-                                    netAmount = StoreRepository.fmt(abs(net)),
-                                    netColor = when {
-                                        net > 0.0 -> CashboxGreenText
-                                        net < 0.0 -> CashboxRedText
-                                        else -> MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-
-                            // الناتج لجميع العملات summary column
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .padding(vertical = 4.dp)
-                                    .width(1.dp)
-                                    .background(Color(0xFFE2E8F0))
-                            )
-                            val totalColor = when {
-                                allCurTotal > 0.0 -> CashboxGreenText
-                                allCurTotal < 0.0 -> CashboxRedText
-                                else -> MaterialTheme.colorScheme.onSurface
-                            }
-                            val totalStatus = when {
-                                allCurTotal > 0.0 -> "لكم"
-                                allCurTotal < 0.0 -> "عليكم"
-                                else -> "متعادل"
-                            }
-                            Column(
-                                modifier = Modifier
-                                    .widthIn(min = 112.dp, max = 148.dp)
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
-                            ) {
-                                Text(
-                                    text = "الناتج لجميع العملات",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 2
-                                )
-                                Text(
-                                    text = StoreRepository.fmt(abs(allCurTotal)),
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = totalColor,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1
-                                )
-                                Text(
-                                    text = totalStatus,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (allCurTotal == 0.0) TextMutedLight else totalColor,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Gold-bordered "عمليات الصندوق" Tabular Ledger Panel matching screenshot 61d0832f
-                item {
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 2.dp
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("عمليات الصندوق", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
-                                Text("${ledgerRows.size} سند", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
-                            }
-                            Spacer(Modifier.height(6.dp))
-
-                            // Table header
-                            Surface(
-                                shape = RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp, horizontal = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text("النوع", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(0.22f))
-                                    Text("المبلغ", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(0.24f))
-                                    Text("البيان", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(0.32f))
-                                    Text("الرصيد التراكمي", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(0.22f))
-                                }
-                            }
-
-                            if (ledgerRows.isEmpty()) {
-                                Box(Modifier.fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                                    Text("لا توجد عمليات مسجلة في هذا الصندوق", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
-                                }
-                            } else {
-                                ledgerRows.forEachIndexed { idx, (t, runBal) ->
-                                    val isIn = t.amount >= 0
-                                    val amtColor = if (isIn) CashboxGreenText else CashboxRedText
-                                    val typeTitle = if (isIn) "لكم" else "عليكم"
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .background(if (idx % 2 == 1) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface)
-                                            .padding(vertical = 10.dp, horizontal = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.weight(0.22f),
-                                            horizontalAlignment = Alignment.CenterHorizontally
-                                        ) {
-                                            Text(typeTitle, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, color = amtColor)
-                                            Text(t.date, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                        }
-                                        Text(
-                                            text = StoreRepository.fmtAmount(abs(t.amount), base),
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 11.sp,
-                                            color = amtColor,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.weight(0.24f).padding(horizontal = 2.dp)
-                                        )
-                                        Text(
-                                            text = t.ref.ifBlank { t.type },
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.weight(0.32f).padding(horizontal = 3.dp)
-                                        )
-                                        Text(
-                                            text = StoreRepository.fmtAmount(runBal, base),
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 11.sp,
-                                            color = when {
-                                                runBal > 0.0 -> CashboxGreenText
-                                                runBal < 0.0 -> CashboxRedText
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            },
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.weight(0.22f).padding(horizontal = 2.dp)
-                                        )
-                                    }
-                                    if (idx < ledgerRows.lastIndex) {
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            CashboxDetailView(
+                store = store,
+                box = activeBox,
+                onBack = { activeBoxId = null },
+                onOpenXfer = { onOpenXfer(activeBox.id) },
+                onOpenRemit = { onOpenRemit("customer", activeBox.id) },
+                onOpenHawalaChoice = { hawalaChoiceBoxId = activeBox.id },
+                onOpenExchange = { onOpenExchange(activeBox.id) },
+                onOpenBoxTransfer = { onOpenBoxTransfer(activeBox.id) },
+                onOpenPrint = { showPrintOptionsDialog = true }
+            )
         }
     }
 

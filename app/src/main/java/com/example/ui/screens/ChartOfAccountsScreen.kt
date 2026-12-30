@@ -201,7 +201,7 @@ internal fun computeChartOfAccountsSnapshot(store: YafaceStore): ChartOfAccounts
         add(
             summarizeAccounts(
                 key = "customers",
-                title = "حسابات البياعين",
+                title = "حسابات التفصيل للبياعين",
                 currency = custCur,
                 balances = store.customers.map { StoreRepository.sellerControlBalance(it, "sales") },
                 route = "customers"

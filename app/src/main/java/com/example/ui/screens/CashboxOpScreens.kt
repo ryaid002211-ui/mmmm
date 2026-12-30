@@ -939,41 +939,179 @@ fun TransferBetweenScreen(
         }
         val rate = if (selectedCur.rate > 0.0) selectedCur.rate else 1.0
         val baseAmt = round2(amt * rate)
-        val noteText = note.trim().ifBlank { "تحويل" }
+        val rawNote = note.trim()
+        val noteText = rawNote.ifBlank { "تحويل" }
         val vid = "TB${System.currentTimeMillis()}"
+        fun cleanPartyLabel(label: String): String =
+            label.substringAfter(": ", label).replace(" (جنوب)", "").replace(" (شمال)", "").trim()
         StoreRepository.update { st ->
             if (f.kind == "box") {
-                st.cash.add(CashTransaction(dateIso, "تحويل إلى ${t.label}", noteText, -baseAmt, f.id, StoreRepository.boxBase(st, f.id), vid = vid))
+                val bBase = StoreRepository.boxBase(st, f.id)
+                val isForeign = !StoreRepository.matchesCashCurrency(selectedCur.name, bBase, st.currencies) &&
+                    (kotlin.math.abs(rate - 1.0) > 1e-6 || (StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new")))
+                val refText = StoreRepository.formatCashVoucherRef(
+                    isReceipt = false,
+                    partyName = cleanPartyLabel(t.label),
+                    amount = amt,
+                    currency = selectedCur.name,
+                    rate = if (isForeign) rate else null,
+                    extraNote = rawNote
+                )
+                if (isForeign) {
+                    st.cash.add(
+                        CashTransaction(
+                            date = dateIso,
+                            type = "تحويل إلى ${t.label}",
+                            ref = refText,
+                            amount = -baseAmt,
+                            boxId = f.id,
+                            currency = selectedCur.name,
+                            units = -amt,
+                            rate = rate,
+                            cost = baseAmt,
+                            vid = vid
+                        )
+                    )
+                } else {
+                    st.cash.add(
+                        CashTransaction(
+                            date = dateIso,
+                            type = "تحويل إلى ${t.label}",
+                            ref = refText,
+                            amount = -amt,
+                            boxId = f.id,
+                            currency = selectedCur.name,
+                            vid = vid
+                        )
+                    )
+                }
             } else {
                 StoreRepository.accountList(st, f.kind).find { it.id == f.id }?.let { acc ->
-                    acc.balance = round2(acc.balance + baseAmt)
+                    val accBase = StoreRepository.accountKindCurrency(st, f.kind)
+                    val isFx = !StoreRepository.matchesCashCurrency(selectedCur.name, accBase, st.currencies) &&
+                        (kotlin.math.abs(rate - 1.0) > 1e-6 || (StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new")))
+                    val accAmt = if (isFx) baseAmt else amt
+                    val accNote = StoreRepository.formatCashVoucherRef(
+                        isReceipt = true,
+                        partyName = cleanPartyLabel(t.label),
+                        amount = amt,
+                        currency = selectedCur.name,
+                        rate = if (isFx) rate else null,
+                        extraNote = rawNote
+                    )
+                    acc.balance = round2(acc.balance + accAmt)
                     acc.transactions.add(
                         AccountTxn(
                             id = vid,
                             date = dateIso,
                             type = if (f.kind == "customer" && t.kind == "box") "حوالة من الصندوق" else "تحويل إلى ${t.label}",
-                            note = noteText,
-                            debit = baseAmt,
+                            note = accNote,
+                            debit = accAmt,
                             credit = 0.0,
                             balance = acc.balance,
                             ref = vid,
-                            kind = if (f.kind == "customer") "sales" else ""
+                            kind = if (f.kind == "customer") "sales" else "",
+                            currency = selectedCur.name,
+                            units = if (isFx) amt else null,
+                            rate = if (isFx) rate else null
                         )
                     )
                     if (f.kind == "customer") StoreRepository.recomputeSellerSalesBalance(acc)
                 }
             }
             if (t.kind == "box") {
-                val boxAmt = if (f.kind == "customer") -baseAmt else baseAmt
-                st.cash.add(CashTransaction(dateIso, "تحويل من ${f.label}", noteText, boxAmt, t.id, StoreRepository.boxBase(st, t.id), vid = vid))
+                val bBase = StoreRepository.boxBase(st, t.id)
+                val isReceipt = f.kind != "customer"
+                val boxAmt = if (isReceipt) baseAmt else -baseAmt
+                val isForeign = !StoreRepository.matchesCashCurrency(selectedCur.name, bBase, st.currencies) &&
+                    (kotlin.math.abs(rate - 1.0) > 1e-6 || (StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new")))
+                val refText = StoreRepository.formatCashVoucherRef(
+                    isReceipt = isReceipt,
+                    partyName = cleanPartyLabel(f.label),
+                    amount = amt,
+                    currency = selectedCur.name,
+                    rate = if (isForeign) rate else null,
+                    extraNote = rawNote
+                )
+                if (isForeign) {
+                    st.cash.add(
+                        CashTransaction(
+                            date = dateIso,
+                            type = "تحويل من ${f.label}",
+                            ref = refText,
+                            amount = boxAmt,
+                            boxId = t.id,
+                            currency = selectedCur.name,
+                            units = if (isReceipt) amt else -amt,
+                            rate = rate,
+                            cost = baseAmt,
+                            vid = vid
+                        )
+                    )
+                } else {
+                    st.cash.add(
+                        CashTransaction(
+                            date = dateIso,
+                            type = "تحويل من ${f.label}",
+                            ref = refText,
+                            amount = if (isReceipt) amt else -amt,
+                            boxId = t.id,
+                            currency = selectedCur.name,
+                            vid = vid
+                        )
+                    )
+                }
             } else {
                 StoreRepository.accountList(st, t.kind).find { it.id == t.id }?.let { acc ->
-                    if (f.kind == "box" && t.kind == "customer") {
-                        acc.transactions.add(AccountTxn(vid, dateIso, "حوالة من الصندوق", noteText, baseAmt, 0.0, 0.0, vid, kind = "sales"))
+                    val accBase = StoreRepository.accountKindCurrency(st, t.kind)
+                    val isFx = !StoreRepository.matchesCashCurrency(selectedCur.name, accBase, st.currencies) &&
+                        (kotlin.math.abs(rate - 1.0) > 1e-6 || (StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new")))
+                    val accAmt = if (isFx) baseAmt else amt
+                    val isDebitToCustomer = f.kind == "box" && t.kind == "customer"
+                    val accNote = StoreRepository.formatCashVoucherRef(
+                        isReceipt = isDebitToCustomer,
+                        partyName = cleanPartyLabel(f.label),
+                        amount = amt,
+                        currency = selectedCur.name,
+                        rate = if (isFx) rate else null,
+                        extraNote = rawNote
+                    )
+                    if (isDebitToCustomer) {
+                        acc.transactions.add(
+                            AccountTxn(
+                                id = vid,
+                                date = dateIso,
+                                type = "حوالة من الصندوق",
+                                note = accNote,
+                                debit = accAmt,
+                                credit = 0.0,
+                                balance = 0.0,
+                                ref = vid,
+                                kind = "sales",
+                                currency = selectedCur.name,
+                                units = if (isFx) amt else null,
+                                rate = if (isFx) rate else null
+                            )
+                        )
                         StoreRepository.recomputeSellerSalesBalance(acc)
                     } else {
-                        acc.balance = round2(acc.balance - baseAmt)
-                        acc.transactions.add(AccountTxn(vid, dateIso, "تحويل من ${f.label}", noteText, 0.0, baseAmt, acc.balance, vid, kind = if (t.kind == "customer") "sales" else ""))
+                        acc.balance = round2(acc.balance - accAmt)
+                        acc.transactions.add(
+                            AccountTxn(
+                                id = vid,
+                                date = dateIso,
+                                type = "تحويل من ${f.label}",
+                                note = accNote,
+                                debit = 0.0,
+                                credit = accAmt,
+                                balance = acc.balance,
+                                ref = vid,
+                                kind = if (t.kind == "customer") "sales" else "",
+                                currency = selectedCur.name,
+                                units = if (isFx) amt else null,
+                                rate = if (isFx) rate else null
+                            )
+                        )
                         if (t.kind == "customer") StoreRepository.recomputeSellerSalesBalance(acc)
                     }
                 }

@@ -85,13 +85,13 @@ private val PAGE_TITLES = mapOf(
     "purchases" to "الشرائ من الرعيه",
     "expenseInvoice" to "تقسيم الخرج قديم",
     "expenseAccountsPage" to "فواتير المصروفات",
-    "customers" to "حسابات البياعين",
+    "customers" to "حسابات التفصيل للبياعين",
     "suppliers" to "حسابات الرعية",
     "expenseOwners" to "حسابات المصروفات للعمال والمواد",
     "rentAccounts" to "حسابات الاجارات جديد",
     "rentDistribute" to "تقسيم خرج الاجارات",
     "distributionHub" to "تقسيم الإيجارات والسعودي",
-    "profitAccounts" to "حسابات الارباح للرعية والبياع",
+    "profitAccounts" to "حسابات الارباح للمورد والبياعين",
     "generalAccounts" to "الحسابات الخصوصية",
     "chartOfAccounts" to "دليل الحسابات",
     "sellerExchangeRate" to "شراء السعودي وتقسيمه على البياعين",
@@ -147,12 +147,12 @@ class MainActivity : ComponentActivity() {
 
                 // Observe FirebaseAuth silently so any Google sign-in triggers automatic background registration & sync
                 DisposableEffect(Unit) {
-                    val auth = LicenseRepository.auth()
+                    val auth = runCatching { LicenseRepository.auth() }.getOrNull()
                     val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
                         signedInUid = firebaseAuth.currentUser?.uid.orEmpty()
                     }
-                    auth.addAuthStateListener(listener)
-                    onDispose { auth.removeAuthStateListener(listener) }
+                    auth?.addAuthStateListener(listener)
+                    onDispose { auth?.removeAuthStateListener(listener) }
                 }
 
                 // Silently register device code on launch when authorized — no registration dialog shown
@@ -289,6 +289,7 @@ private fun YafaceAppShell(toastMsg: String?) {
     // Global modal dialogs
     var remitRequest by remember { mutableStateOf<Pair<String, Long?>?>(null) }
     var showReceiveFromProfitDialog by remember { mutableStateOf(false) }
+    var sendProfitControlKind by remember { mutableStateOf<String?>(null) }
     var xferRequest by remember { mutableStateOf<Pair<Boolean, Long?>>(false to null) }
     var boxTransferRequest by remember { mutableStateOf<Long?>(null) }
     var exchangeRequest by remember { mutableStateOf<Pair<Boolean, Long?>>(false to null) }
@@ -328,7 +329,7 @@ private fun YafaceAppShell(toastMsg: String?) {
 
     val shouldPromptExitBackup = currentPage == "dashboard" &&
         !navOpen && !showHomeQuickAdd && !settingsDrawerOpen && settingsPageKey == null &&
-        remitRequest == null && !showReceiveFromProfitDialog && !xferRequest.first &&
+        remitRequest == null && !showReceiveFromProfitDialog && sendProfitControlKind == null && !xferRequest.first &&
         boxTransferRequest == null && !exchangeRequest.first && !transferBetweenRequest.first &&
         !showHomeSearch && !showHomeNotifications && !showActivationPrompt &&
         store.settings.gdriveConnected && store.settings.gdriveBackupOnExit &&
@@ -538,10 +539,11 @@ private fun YafaceAppShell(toastMsg: String?) {
                         onOpenRemit = { kind -> remitRequest = kind to null },
                         onOpenXfer = { xferRequest = true to null },
                         onOpenRentDistribute = { navigate("distributionHub") },
-                        onOpenReceiveFromProfit = { showReceiveFromProfitDialog = true }
+                        onOpenReceiveFromProfit = { showReceiveFromProfitDialog = true },
+                        onOpenSendProfit = { kind -> sendProfitControlKind = kind }
                     )
                     "pos" -> PosScreen(
-                        onNavigateCashboxes = { navigate("cashboxes") },
+                        onNavigateCashboxes = { navigate("cashboxesSouth") },
                         onBack = { navigate("dashboard") },
                         payType = posPayType,
                         onPayTypeChange = { posPayType = it }
@@ -652,7 +654,8 @@ private fun YafaceAppShell(toastMsg: String?) {
                         onOpenRemit = { kind -> remitRequest = kind to null },
                         onOpenXfer = { xferRequest = true to null },
                         onOpenRentDistribute = { navigate("rentDistribute") },
-                        onOpenReceiveFromProfit = { showReceiveFromProfitDialog = true }
+                        onOpenReceiveFromProfit = { showReceiveFromProfitDialog = true },
+                        onOpenSendProfit = { kind -> sendProfitControlKind = kind }
                     )
                 }
 
@@ -1010,6 +1013,15 @@ private fun YafaceAppShell(toastMsg: String?) {
                 store = store,
                 onSaved = {},
                 onDismiss = { showReceiveFromProfitDialog = false }
+            )
+        }
+        sendProfitControlKind?.let { kind ->
+            SendProfitToPartnerDialog(
+                customer = null,
+                controlKind = kind,
+                store = store,
+                onSaved = {},
+                onDismiss = { sendProfitControlKind = null }
             )
         }
         if (xferRequest.first) {

@@ -564,8 +564,10 @@ fun GeneralAccountVoucherDialog(
                                         StoreRepository.showToast("أدخل مبلغاً صحيحاً")
                                         return@clickable
                                     }
-                                    val finalNote = if (selectedCur.name != baseCur && abs(curRate - 1.0) > 0.0001) {
-                                        val curLine = "${StoreRepository.fmt(amountVal)} ${selectedCur.displayLabel()} × ${StoreRepository.fmt(curRate)}"
+                                    val isFx = !StoreRepository.matchesCashCurrency(selectedCur.name, baseCur, currencies) &&
+                                        (abs(curRate - 1.0) > 0.0001 || StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new"))
+                                    val finalNote = if (isFx) {
+                                        val curLine = "مبلغ ${StoreRepository.fmtPlainNum(amountVal)} ${selectedCur.name} × ${StoreRepository.fmtPlainNum(curRate)}"
                                         if (noteStr.isBlank()) curLine else "${noteStr.trim()}\n$curLine"
                                     } else {
                                         noteStr.trim()
@@ -586,7 +588,10 @@ fun GeneralAccountVoucherDialog(
                                                 credit = if (isFor) 0.0 else postedAmt,
                                                 balance = acc.balance,
                                                 ref = tid,
-                                                receipt = receiptDataUrl
+                                                receipt = receiptDataUrl,
+                                                currency = selectedCur.name,
+                                                units = if (isFx) amountVal else null,
+                                                rate = if (isFx) curRate else null
                                             )
                                         )
                                     }

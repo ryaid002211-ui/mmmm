@@ -355,7 +355,7 @@ fun SettingsSubPageScreen(
                                     modifier = Modifier.testTag("cur_pick_expense_owner")
                                 )
                                 YafaceDropdown(
-                                    label = "حسابات الأرباح للبياع والمورد",
+                                    label = "حسابات الارباح للمورد والبياعين",
                                     items = currencyList,
                                     selected = currencyList.find { it.name == profitCur },
                                     itemLabel = { it.displayLabel() },
@@ -363,7 +363,7 @@ fun SettingsSubPageScreen(
                                     modifier = Modifier.testTag("cur_pick_profit")
                                 )
                                 YafaceDropdown(
-                                    label = "حسابات البياعين",
+                                    label = "حسابات التفصيل للبياعين",
                                     items = currencyList,
                                     selected = currencyList.find { it.name == customerCur },
                                     itemLabel = { it.displayLabel() },

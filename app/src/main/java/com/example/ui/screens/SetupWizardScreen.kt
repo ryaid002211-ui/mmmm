@@ -319,9 +319,9 @@ fun SetupWizardScreen(
                         AnimatedContent(
                             targetState = stepIndex,
                             transitionSpec = {
-                                val dir = if (targetState > initialState) -1 else 1
-                                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 6 * dir })
-                                    .togetherWith(fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 6 * dir })
+                                val dir = if (targetState > initialState) 1 else -1
+                                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 6 * dir })
+                                    .togetherWith(fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { it / 6 * dir })
                             },
                             label = "setup_step_content"
                         ) { idx ->

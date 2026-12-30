@@ -64,15 +64,21 @@ fun AccountLedgerView(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
 
-    val currencies = store.currencies.ifEmpty { listOf(CurrencyItem(store.settings.currency.ifBlank { "ريال يمني" }, 1.0)) }
+    val currencies = store.currencies.ifEmpty { listOf(CurrencyItem(store.settings.currency.ifBlank { "يمني قديم" }, 1.0)) }
     val defaultCurName = StoreRepository.accountKindCurrency(store, kind)
-    var selectedCurIdx by remember(kind, defaultCurName, currencies.size) {
-        mutableIntStateOf(currencies.indexOfFirst { it.name == defaultCurName }.coerceAtLeast(0))
+    val exchangeBaseLabel = StoreRepository.accountExchangeBaseCurrency(kind)
+    val currencyOptions = remember(currencies, exchangeBaseLabel) {
+        StoreRepository.buildLedgerCurrencyOptions(currencies, exchangeBaseLabel)
     }
-    val cur = currencies.getOrElse(selectedCurIdx) { currencies.first() }
-    val curRate = if (cur.rate > 0.0) cur.rate else 1.0
-    val fmtAmt: (Double) -> String = { v -> StoreRepository.fmtAmount(v / curRate, cur.name) }
-    val fmtNum: (Double) -> String = { v -> StoreRepository.fmt(v / curRate) }
+    var selectedCurFilter by remember(kind, account.id) { mutableStateOf(StoreRepository.CURRENCY_FILTER_EXCHANGE) }
+    val selectedCurOpt = currencyOptions.find { it.value == selectedCurFilter } ?: currencyOptions.first()
+    val isAllFx = selectedCurFilter == StoreRepository.CURRENCY_FILTER_EXCHANGE
+    val displayCurName = if (isAllFx) defaultCurName else selectedCurFilter
+    val selectedCurIdx = remember(displayCurName, currencies) {
+        currencies.indexOfFirst { StoreRepository.matchesCashCurrency(it.name, displayCurName, currencies) }.coerceAtLeast(0)
+    }
+    val fmtAmt: (Double) -> String = { v -> StoreRepository.fmtAmount(v, displayCurName) }
+    val fmtNum: (Double) -> String = { v -> StoreRepository.fmt(v) }
 
     var sortField by remember { mutableStateOf("date") } // "date", "amount", "type"
     var sortDir by remember { mutableStateOf("desc") } // "desc", "asc"
@@ -169,29 +175,39 @@ fun AccountLedgerView(
             else -> null
         }
     }
+    val dispDebitOf: (AccountTxn) -> Double = { t -> StoreRepository.accountTxnDisplayDebit(t, selectedCurFilter) }
+    val dispCreditOf: (AccountTxn) -> Double = { t -> StoreRepository.accountTxnDisplayCredit(t, selectedCurFilter) }
     val amtOf: (AccountTxn) -> Double = { t ->
-        if (t.type == "فاتورة شراء" || t.type == "فاتورة بيع") t.debit else abs(t.debit - t.credit)
+        val d = dispDebitOf(t)
+        val c = dispCreditOf(t)
+        if (t.type == "فاتورة شراء" || t.type == "فاتورة بيع") d else abs(d - c)
     }
 
     val allTxns = account.transactions
-    val totalNet = remember(allTxns) { round2(allTxns.sumOf { it.debit - it.credit }) }
-    val opening = remember(account.balance, totalNet) { round2(account.balance - totalNet) }
-    val runningBalanceByIdx = remember(allTxns, opening) {
+    val currencyTxns = remember(allTxns, selectedCurFilter, defaultCurName, currencies) {
+        allTxns.mapIndexedNotNull { idx, t ->
+            if (StoreRepository.matchesAccountCurrencyFilter(t, selectedCurFilter, defaultCurName, currencies)) idx to t else null
+        }
+    }
+    val totalNetAll = remember(allTxns) { round2(allTxns.sumOf { it.debit - it.credit }) }
+    val opening = remember(account.balance, totalNetAll, isAllFx) {
+        if (isAllFx) round2(account.balance - totalNetAll) else 0.0
+    }
+    val runningBalanceByIdx = remember(currencyTxns, opening, selectedCurFilter) {
         val map = mutableMapOf<Int, Double>()
         var run = opening
-        allTxns
-            .withIndex()
-            .sortedWith(compareBy({ it.value.date }, { it.index }))
+        currencyTxns
+            .sortedWith(compareBy({ it.second.date }, { it.first }))
             .forEach { (idx, t) ->
-                run = round2(run + t.debit - t.credit)
+                run = round2(run + dispDebitOf(t) - dispCreditOf(t))
                 map[idx] = run
             }
         map
     }
 
-    val filteredRows = remember(allTxns, dateFrom, dateTo, sortField, sortDir, searchQuery, store, kind, account.id) {
+    val filteredRows = remember(currencyTxns, dateFrom, dateTo, sortField, sortDir, searchQuery, store, kind, account.id, selectedCurFilter) {
         val q = searchQuery.trim().lowercase()
-        val base = allTxns.mapIndexed { idx, t -> idx to t }.filter { (_, t) ->
+        val base = currencyTxns.filter { (_, t) ->
             val inRange = (dateFrom.isBlank() || t.date >= dateFrom) && (dateTo.isBlank() || t.date <= dateTo)
             val matchesQuery = q.isBlank() ||
                 t.note.lowercase().contains(q) ||
@@ -212,14 +228,18 @@ fun AccountLedgerView(
         }
     }
 
-    val priorBalance = remember(allTxns, opening, dateFrom, showCarryPrior) {
+    val priorBalance = remember(currencyTxns, opening, dateFrom, showCarryPrior, selectedCurFilter) {
         if (dateFrom.isNotBlank() && showCarryPrior) {
-            round2(opening + allTxns.filter { it.date < dateFrom }.sumOf { it.debit - it.credit })
+            round2(opening + currencyTxns.filter { it.second.date < dateFrom }.sumOf { dispDebitOf(it.second) - dispCreditOf(it.second) })
         } else null
     }
 
-    val sumDebit = remember(filteredRows) { round2(filteredRows.sumOf { it.second.debit }) }
-    val sumCredit = remember(filteredRows) { round2(filteredRows.sumOf { it.second.credit }) }
+    val sumDebit = remember(filteredRows, selectedCurFilter) { round2(filteredRows.sumOf { dispDebitOf(it.second) }) }
+    val sumCredit = remember(filteredRows, selectedCurFilter) { round2(filteredRows.sumOf { dispCreditOf(it.second) }) }
+    val displayedNetBalance = remember(currencyTxns, opening, isAllFx, account.balance, selectedCurFilter) {
+        if (isAllFx) account.balance
+        else round2(opening + currencyTxns.sumOf { dispDebitOf(it.second) - dispCreditOf(it.second) })
+    }
     val isVerified = account.verifiedAt.isNotBlank()
 
     val openTransferBetween: () -> Unit = {
@@ -295,10 +315,15 @@ fun AccountLedgerView(
                             val html = PrintHtmlTemplates.buildAccountLedgerHtml(
                                 store = store,
                                 account = account,
-                                transactions = filteredRows.map { it.second },
-                                currencyName = cur.name,
-                                currencyRate = curRate,
-                                title = "كشف حساب",
+                                transactions = filteredRows.map { (_, t) ->
+                                    if (isAllFx) t else t.copy(
+                                        debit = dispDebitOf(t),
+                                        credit = dispCreditOf(t)
+                                    )
+                                },
+                                currencyName = displayCurName,
+                                currencyRate = 1.0,
+                                title = if (isAllFx) "كشف حساب — صرف العملات" else "كشف حساب — $displayCurName",
                                 isSupplierAccount = (kind == "supplier"),
                                 accountKind = kind
                             )
@@ -367,9 +392,9 @@ fun AccountLedgerView(
                         // Row 1: Outlined Currency Dropdown with floating label
                         AccountCurrencyOutlinedDropdown(
                             label = "العملة",
-                            selectedLabel = cur.displayLabel(),
-                            items = currencies.mapIndexed { i, c -> i to c.displayLabel() },
-                            onSelect = { selectedCurIdx = it.first }
+                            selectedLabel = selectedCurOpt.label,
+                            items = currencyOptions.map { it.value to it.label },
+                            onSelect = { selectedCurFilter = it.first }
                         )
                         // Row 2: شهري | الكل | رصيد سابق | سنوي | funnel sort icon
                         Row(
@@ -531,7 +556,11 @@ fun AccountLedgerView(
                             rowBal < 0.0 -> CashboxRedText
                             else -> MaterialTheme.colorScheme.onSurface
                         }
-                        val resolvedNote = StoreRepository.resolveAccountTxnNote(store, kind, account.id, t)
+                        val resolvedNote = StoreRepository.formatAccountTxnDualNote(
+                            t,
+                            StoreRepository.resolveAccountTxnNote(store, kind, account.id, t),
+                            currencies
+                        )
                         val refCode = t.id.takeIf { it.isNotBlank() }?.takeLast(4) ?: "${origIdx + 1}"
 
                         Column(
@@ -577,11 +606,11 @@ fun AccountLedgerView(
                                 )
                                 Text(
                                     text = resolvedNote.ifBlank { "—" },
-                                    fontSize = 13.sp,
+                                    fontSize = 12.5.sp,
                                     lineHeight = 16.sp,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 2,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(0.37f).padding(horizontal = 4.dp)
                                 )
@@ -685,8 +714,8 @@ fun AccountLedgerView(
             AccountBottomSummaryBar(
                 sumOnYouText = fmtNum(sumCredit),
                 sumForYouText = fmtNum(sumDebit),
-                balanceText = fmtNum(abs(account.balance)),
-                isBalanceForYou = account.balance >= 0.0,
+                balanceText = fmtNum(abs(displayedNetBalance)),
+                isBalanceForYou = displayedNetBalance >= 0.0,
                 trailingIcon = if (kind == "generalAccount") Icons.Default.Add else Icons.Default.SwapHoriz,
                 trailingDesc = if (kind == "generalAccount") "سند جديد" else "تحويل بين الحسابات",
                 onMenuClick = { showBottomMenu = true },
@@ -714,8 +743,8 @@ fun AccountLedgerView(
                 },
                 testTag = if (kind == "generalAccount") "general_new_voucher_fab" else "ledger_add_fab",
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp, bottom = 68.dp)
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 68.dp)
                     .navigationBarsPadding()
             )
         }
@@ -736,7 +765,7 @@ fun AccountLedgerView(
             }
             add(LpSheetItem("↕️", "ترتيب المعاملات") { showSortSheet = true })
         }
-        LongPressSheetDialog(
+        ModalActionDialog(
             title = account.name,
             items = items,
             onDismiss = { showBottomMenu = false }
@@ -744,7 +773,7 @@ fun AccountLedgerView(
     }
 
     if (showSortSheet) {
-        LongPressSheetDialog(
+        ModalActionDialog(
             title = "ترتيب المعاملات",
             items = listOf(
                 LpSheetItem("📅", if (sortField == "date") "✓ حسب التاريخ" else "حسب التاريخ") { sortField = "date" },
@@ -824,7 +853,7 @@ fun AccountLedgerView(
                 LpSheetItem("💵", "عليكم (تسديد −)") { onOpenAddTxn("credit") }
             )
         }
-        LongPressSheetDialog(
+        ModalActionDialog(
             title = "معاملة جديدة",
             items = sheetItems,
             onDismiss = { showAddSheet = false }
@@ -892,7 +921,7 @@ fun AccountLedgerView(
             StoreRepository.showToast("لا توجد حسابات أخرى")
             transferTargetRequest = null
         } else {
-            LongPressSheetDialog(
+            ModalActionDialog(
                 title = if (op == "copy") "نسخ إلى حساب" else "نقل إلى حساب",
                 items = others.map { target ->
                     LpSheetItem("👤", target.name) {

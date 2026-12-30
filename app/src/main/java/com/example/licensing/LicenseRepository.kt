@@ -228,6 +228,12 @@ object LicenseRepository {
         Log.w(TAG_DB, "op=$operation path=$path code=$code msg=${error.message}")
     }
 
+    private fun resolveWebClientId(context: Context): String {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return ""
+        return runCatching { context.getString(resId) }.getOrNull().orEmpty()
+    }
+
     /**
      * Interactive Google Sign-In using Credential Manager GetSignInWithGoogleOption.
      * Unwraps ContextWrapper to find the hosting Activity.
@@ -235,7 +241,7 @@ object LicenseRepository {
     suspend fun signInWithGoogle(context: Context): GoogleSignInOutcome {
         val activity = context.findActivity()
             ?: return GoogleSignInOutcome.Error("تعذر فتح نافذة تسجيل الدخول من هذه الشاشة.")
-        val serverClientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull().orEmpty()
+        val serverClientId = resolveWebClientId(context)
         if (serverClientId.isBlank()) {
             return GoogleSignInOutcome.Error("إعدادات تسجيل الدخول بحساب Google غير مكتملة.")
         }
@@ -283,7 +289,7 @@ object LicenseRepository {
     suspend fun trySilentGoogleSignIn(context: Context): FirebaseUser? {
         currentUser()?.let { return it }
         val activity = context.findActivity() ?: return null
-        val serverClientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull().orEmpty()
+        val serverClientId = resolveWebClientId(context)
         if (serverClientId.isBlank()) return null
 
         val manager = CredentialManager.create(context)

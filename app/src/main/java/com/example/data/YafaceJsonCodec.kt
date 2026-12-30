@@ -1365,6 +1365,9 @@ object YafaceJsonCodec {
                             put("groupId", t.groupId)
                             put("field", t.field)
                             put("kind", t.kind)
+                            if (t.currency.isNotBlank()) put("currency", t.currency)
+                            if (t.units != null) put("units", t.units)
+                            if (t.rate != null) put("rate", t.rate)
                             if (!t.receipt.isNullOrBlank()) put("receipt", t.receipt)
                             if (t.allocations.isNotEmpty()) {
                                 put("allocations", JSONArray().apply {
@@ -1448,7 +1451,10 @@ object YafaceJsonCodec {
                                 field = t.optString("field"),
                                 kind = t.optString("kind"),
                                 receipt = if (t.has("receipt")) t.optString("receipt").takeIf { it.isNotBlank() } else null,
-                                allocations = allocations
+                                allocations = allocations,
+                                currency = t.optString("currency"),
+                                units = if (t.has("units") && !t.isNull("units")) t.optDouble("units") else null,
+                                rate = if (t.has("rate") && !t.isNull("rate")) t.optDouble("rate") else null
                             )
                         )
                     }

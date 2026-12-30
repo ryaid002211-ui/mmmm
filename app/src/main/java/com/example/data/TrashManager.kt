@@ -10,7 +10,7 @@ data class TrashSectionSpec(
 )
 
 val TRASH_SECTIONS: List<TrashSectionSpec> = listOf(
-    TrashSectionSpec("customers", "حسابات البياعين", "👥"),
+    TrashSectionSpec("customers", "حسابات التفصيل للبياعين", "👥"),
     TrashSectionSpec("suppliers", "حسابات الرعية", "🚚"),
     TrashSectionSpec("rentOwners", "حسابات الإجارات جديد", "🧾"),
     TrashSectionSpec("expenseOwners", "حسابات المخروجات والمصروفات", "💸"),

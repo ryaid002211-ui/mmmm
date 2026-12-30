@@ -597,7 +597,7 @@ fun DailySellersScreen(
                             }
                         },
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
+                            .align(Alignment.BottomStart)
                             .padding(18.dp)
                             .navigationBarsPadding()
                             .testTag("daily_sellers_fab"),

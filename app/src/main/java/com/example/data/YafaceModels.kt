@@ -488,7 +488,10 @@ data class AccountTxn(
     var field: String = "",
     var kind: String = "",
     var receipt: String? = null,
-    var allocations: MutableList<RentAllocation> = mutableListOf()
+    var allocations: MutableList<RentAllocation> = mutableListOf(),
+    var currency: String = "",
+    var units: Double? = null,
+    var rate: Double? = null
 )
 
 data class Cashbox(

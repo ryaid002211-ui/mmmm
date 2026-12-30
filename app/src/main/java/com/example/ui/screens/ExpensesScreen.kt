@@ -191,7 +191,7 @@ fun ExpenseInvoiceScreen(onBack: () -> Unit) {
                                     st.expenseOwners.find { it.id == l.ownerId }?.let { o ->
                                         o.balance = round2(o.balance + l.amount)
                                         o.transactions.add(
-                                            AccountTxn(id, date, "فاتورة مصروفات", l.note.ifBlank { l.category }, l.amount, 0.0, o.balance, "")
+                                            AccountTxn(id, date, "فاتورة مصروفات", l.note.ifBlank { l.category }, l.amount, 0.0, o.balance, "", currency = base)
                                         )
                                     }
                                 }

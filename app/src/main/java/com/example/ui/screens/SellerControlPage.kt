@@ -51,10 +51,14 @@ import com.example.data.*
 import com.example.ui.AndroidActions
 import com.example.ui.LongPressSheetDialog
 import com.example.ui.LpSheetItem
+import com.example.ui.ModalActionDialog
 import com.example.ui.PrintHtmlBusinessTemplates
 import com.example.ui.PrintHtmlTemplates
 import com.example.ui.formatDmyDash
 import com.example.ui.formatDmySlash
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 
 private val CtlNavyBar = Color(0xFF0B3B73)
@@ -77,7 +81,7 @@ internal val CTL_TITLES = mapOf(
     "p2" to "الأرباح والسحوبات - قسم البياع"
 )
 
-private data class ControlRow(
+internal data class ControlRow(
     val date: String,
     val type: String,
     val amount: Double,
@@ -102,12 +106,22 @@ fun SellerControlPage(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val baseCur = StoreRepository.accountKindCurrency(store, "customer")
+    val currencies = store.currencies.ifEmpty { listOf(CurrencyItem(baseCur.ifBlank { "يمني جديد" }, 1.0)) }
+    val salesCurOptions = remember(currencies) {
+        StoreRepository.buildLedgerCurrencyOptions(currencies, StoreRepository.accountExchangeBaseCurrency("customer"))
+    }
+    var selectedCurFilter by remember(kind, customer.id) { mutableStateOf(StoreRepository.CURRENCY_FILTER_EXCHANGE) }
+    val selectedCurOpt = salesCurOptions.find { it.value == selectedCurFilter } ?: salesCurOptions.first()
+    val displayCurName = if (selectedCurFilter == StoreRepository.CURRENCY_FILTER_EXCHANGE) baseCur else selectedCurFilter
     val money: (Double) -> String = { v -> StoreRepository.fmtAmount(v, baseCur) }
 
     var sortField by remember(kind, customer.id) { mutableStateOf("التاريخ") }
     var sortMenuOpen by remember { mutableStateOf(false) }
     var ctlSort by remember(kind, customer.id) { mutableStateOf("desc") }
     var periodFilter by remember(kind, customer.id) { mutableStateOf("all") } // "all", "monthly", "yearly"
+    var dateFrom by remember(kind, customer.id) { mutableStateOf("") }
+    var dateTo by remember(kind, customer.id) { mutableStateOf("") }
+    var searchQuery by remember(kind, customer.id) { mutableStateOf("") }
     var showPrevBalance by remember(kind, customer.id) { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
@@ -136,19 +150,85 @@ fun SellerControlPage(
     val currentMonthPrefix = today.take(7)
     val currentYearPrefix = today.take(4)
 
-    val inPeriod: (String) -> Boolean = { d ->
-        when (periodFilter) {
-            "monthly" -> d.startsWith(currentMonthPrefix)
-            "yearly" -> d.startsWith(currentYearPrefix)
-            else -> true
+    val applySalesPeriod: (String) -> Unit = { mode ->
+        periodFilter = mode
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        when (mode) {
+            "monthly" -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = sdf.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(cal.time)
+                dateFrom = start
+                dateTo = end
+            }
+            "yearly" -> {
+                val y = cal.get(Calendar.YEAR)
+                dateFrom = "$y-01-01"
+                dateTo = "$y-12-31"
+            }
+            else -> {
+                dateFrom = ""
+                dateTo = ""
+            }
         }
     }
 
-    val allPosted = remember(customer.transactions, store.dayGroups, kind, refreshTick) {
+    val shiftSalesPeriod: (Int) -> Unit = { step ->
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        runCatching {
+            if (dateFrom.isNotBlank()) cal.time = sdf.parse(dateFrom) ?: cal.time
+        }
+        when (periodFilter) {
+            "monthly" -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                cal.add(Calendar.MONTH, step)
+                val start = sdf.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(cal.time)
+                dateFrom = start
+                dateTo = end
+            }
+            "yearly" -> {
+                val y = cal.get(Calendar.YEAR) + step
+                dateFrom = "$y-01-01"
+                dateTo = "$y-12-31"
+            }
+            else -> {
+                cal.add(Calendar.DAY_OF_MONTH, step)
+                val d = sdf.format(cal.time)
+                dateFrom = d
+                dateTo = d
+            }
+        }
+    }
+
+    val inPeriod: (String) -> Boolean = { d ->
+        if (kind == "sales") {
+            val fromOk = dateFrom.isBlank() || d >= dateFrom
+            val toOk = dateTo.isBlank() || d <= dateTo
+            fromOk && toOk
+        } else {
+            when (periodFilter) {
+                "monthly" -> d.startsWith(currentMonthPrefix)
+                "yearly" -> d.startsWith(currentYearPrefix)
+                else -> true
+            }
+        }
+    }
+
+    val allPosted = remember(customer.transactions, store.dayGroups, kind, refreshTick, selectedCurFilter, baseCur, currencies) {
         customer.transactions.mapIndexedNotNull { idx, t ->
             if (!StoreRepository.isSellerControlTxn(t, kind)) return@mapIndexedNotNull null
-            val v = abs(t.debit - t.credit)
-            val rowType = if (t.debit >= t.credit) "لكم" else "عليكم"
+            if (kind == "sales" && !StoreRepository.matchesAccountCurrencyFilter(t, selectedCurFilter, baseCur, currencies)) {
+                return@mapIndexedNotNull null
+            }
+            val dispDebit = if (kind == "sales") StoreRepository.accountTxnDisplayDebit(t, selectedCurFilter) else t.debit
+            val dispCredit = if (kind == "sales") StoreRepository.accountTxnDisplayCredit(t, selectedCurFilter) else t.credit
+            val v = abs(dispDebit - dispCredit)
+            val rowType = if (dispDebit >= dispCredit) "لكم" else "عليكم"
             val grp = when {
                 t.groupId.isNotBlank() -> store.dayGroups.find { it.id == t.groupId }
                 t.id.startsWith("TR-SALES-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-SALES-") }
@@ -156,19 +236,24 @@ fun SellerControlPage(
                 t.id.startsWith("TR-P2-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-P2-") }
                 else -> null
             }
-            val detailNote = if (grp != null && (grp.start.isNotBlank() || grp.end.isNotBlank())) {
+            val baseDetailNote = if (grp != null && (grp.start.isNotBlank() || grp.end.isNotBlank())) {
                 val startTxt = formatDmySlash(grp.start.ifBlank { t.date })
                 val endTxt = formatDmySlash(grp.end.ifBlank { t.date })
                 "من تاريخ $startTxt\nإلى تاريخ $endTxt"
             } else {
                 listOf(t.note, t.ref).filter { it.isNotBlank() }.distinct().joinToString(" — ")
             }
+            val detailNote = if (kind == "sales") {
+                StoreRepository.formatAccountTxnDualNote(t, baseDetailNote, currencies)
+            } else {
+                baseDetailNote
+            }
             ControlRow(
                 date = t.date,
                 type = rowType,
-                amount = if (t.debit >= t.credit) v else -v,
-                debit = t.debit,
-                credit = t.credit,
+                amount = if (dispDebit >= dispCredit) v else -v,
+                debit = dispDebit,
+                credit = dispCredit,
                 note = detailNote,
                 pending = false,
                 txnIndex = idx
@@ -176,15 +261,30 @@ fun SellerControlPage(
         }
     }
 
-    val prevBalance = remember(allPosted, periodFilter, currentMonthPrefix, currentYearPrefix) {
-        when (periodFilter) {
-            "monthly" -> round2(allPosted.filter { it.date < "$currentMonthPrefix-01" }.sumOf { it.debit - it.credit })
-            "yearly" -> round2(allPosted.filter { it.date < "$currentYearPrefix-01-01" }.sumOf { it.debit - it.credit })
-            else -> 0.0
+    val prevBalance = remember(allPosted, kind, periodFilter, dateFrom, currentMonthPrefix, currentYearPrefix) {
+        if (kind == "sales") {
+            if (dateFrom.isNotBlank()) {
+                round2(allPosted.filter { it.date < dateFrom }.sumOf { it.debit - it.credit })
+            } else 0.0
+        } else {
+            when (periodFilter) {
+                "monthly" -> round2(allPosted.filter { it.date < "$currentMonthPrefix-01" }.sumOf { it.debit - it.credit })
+                "yearly" -> round2(allPosted.filter { it.date < "$currentYearPrefix-01-01" }.sumOf { it.debit - it.credit })
+                else -> 0.0
+            }
         }
     }
 
-    val posted = remember(allPosted, periodFilter) { allPosted.filter { inPeriod(it.date) } }
+    val posted = remember(allPosted, kind, periodFilter, dateFrom, dateTo, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        allPosted.filter { r ->
+            if (!inPeriod(r.date)) return@filter false
+            if (kind == "sales" && q.isNotBlank()) {
+                val hay = "${r.type} ${r.note} ${r.date} ${formatDmySlash(r.date)} ${abs(r.amount)}".lowercase()
+                hay.contains(q)
+            } else true
+        }
+    }
 
     val pending = remember { emptyList<ControlRow>() }
 
@@ -241,6 +341,50 @@ fun SellerControlPage(
         refreshTick++
     }
 
+    if (kind == "sales") {
+        SalesWeeklyLedgerContent(
+            customer = customer,
+            store = store,
+            titleLabel = titleLabel,
+            rows = shownRows,
+            prevBalance = prevBalance,
+            sumDebit = sumD,
+            sumCredit = sumC,
+            netBalance = netBalance,
+            currencyOptions = salesCurOptions,
+            selectedCurFilter = selectedCurFilter,
+            onSelectCurFilter = { selectedCurFilter = it },
+            curName = displayCurName,
+            periodFilter = periodFilter,
+            onSelectPeriod = applySalesPeriod,
+            dateFrom = dateFrom,
+            dateTo = dateTo,
+            onDateFromChange = { dateFrom = it },
+            onDateToChange = { dateTo = it },
+            onPrevPeriod = { shiftSalesPeriod(-1) },
+            onNextPeriod = { shiftSalesPeriod(1) },
+            showPrevBalance = showPrevBalance,
+            onTogglePrevBalance = { showPrevBalance = it },
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            sortField = sortField,
+            onSortFieldChange = { sortField = it },
+            ctlSort = ctlSort,
+            onCtlSortChange = { ctlSort = it },
+            selectedIndices = selectedIndices,
+            onSelectedIndicesChange = { selectedIndices = it },
+            onDeleteSelected = { deleteConfirmIndices = it },
+            onLongPressRow = { longPressedRow = it },
+            onEditRow = { editTargetRow = it },
+            onPrint = printNow,
+            onOpenActionsSheet = { showSalesActionsSheet = true },
+            onOpenTransferDialog = { showPayProfitDialog = true },
+            onOpenRemit = { onOpenRemit("customer") },
+            onOpenPayFromProfit = { showPayFromProfitPartnerDialog = true },
+            onOpenPayToRent = { showPayToRentAccountDialog = true },
+            onBack = onBack
+        )
+    } else {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -669,10 +813,10 @@ fun SellerControlPage(
                 contentColor = Color.White,
                 elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp, pressedElevation = 10.dp),
                 modifier = Modifier
-                    .align(if (isRtl) Alignment.BottomEnd else Alignment.BottomStart)
+                    .align(if (isRtl) Alignment.BottomStart else Alignment.BottomEnd)
                     .padding(
-                        start = if (isRtl) 0.dp else 16.dp,
-                        end = if (isRtl) 16.dp else 0.dp,
+                        start = if (isRtl) 16.dp else 0.dp,
+                        end = if (isRtl) 0.dp else 16.dp,
                         bottom = 60.dp
                     )
                     .navigationBarsPadding()
@@ -687,6 +831,7 @@ fun SellerControlPage(
                 )
             }
         }
+    }
     }
 
     // Internal Transfer Dialog: تسديد من الأرباح للبياع (sales = لكم +, p2 = عليكم -)
@@ -759,7 +904,7 @@ fun SellerControlPage(
     }
 
     if (showSalesActionsSheet && kind == "sales") {
-        LongPressSheetDialog(
+        ModalActionDialog(
             title = "حوالات المبيعات — ${customer.name}",
             items = listOf(
                 LpSheetItem("💵", "استلام من بياع") {
