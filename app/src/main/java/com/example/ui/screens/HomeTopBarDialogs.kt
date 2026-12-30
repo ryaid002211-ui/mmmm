@@ -38,6 +38,7 @@ import com.example.ui.theme.themeHeaderBrush
 fun HomeTopBar(
     alertCount: Int,
     isMenuOpen: Boolean = false,
+    isSettingsOpen: Boolean = false,
     isQuickOpen: Boolean = false,
     onOpenMenu: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -54,14 +55,18 @@ fun HomeTopBar(
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Right side (RTL start): Hamburger menu + Title "الإداري برو _ للقات"
+        // Right side (RTL start): Hamburger menu / Back arrow + Title
         IconButton(
             onClick = onOpenMenu,
             modifier = Modifier.testTag("open_nav_button")
         ) {
             Icon(
-                imageVector = if (isMenuOpen) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
-                contentDescription = if (isMenuOpen) "إغلاق القائمة" else "فتح القائمة",
+                imageVector = if (isMenuOpen || isSettingsOpen) Icons.AutoMirrored.Filled.ArrowBack else Icons.Default.Menu,
+                contentDescription = when {
+                    isSettingsOpen -> "الرجوع إلى القائمة الجانبية"
+                    isMenuOpen -> "إغلاق القائمة"
+                    else -> "فتح القائمة"
+                },
                 tint = Color.White,
                 modifier = Modifier.size(28.dp)
             )

@@ -471,3 +471,30 @@ fun arabicDayNameFromDate(iso: String): String {
     }
 }
 
+private val ARABIC_MONTH_NAMES = listOf(
+    "يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو",
+    "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"
+)
+
+// Auto-generate week name using Arabic month name + sequential week number in that month/year (e.g., "ديسمبر 1")
+fun suggestMonthWeekName(
+    startIso: String,
+    existingWeeks: List<Pair<String, String>>
+): String {
+    val cleanIso = startIso.toEnglishDigits().trim()
+    val match = Regex("""^(\d{4})-(\d{2})-(\d{2})""").find(cleanIso) ?: return ""
+    val year = match.groupValues[1]
+    val monthStr = match.groupValues[2]
+    val monthNum = monthStr.toIntOrNull()?.takeIf { it in 1..12 } ?: return ""
+    val monthPrefix = "$year-$monthStr"
+    val monthName = ARABIC_MONTH_NAMES[monthNum - 1]
+    val sameMonthWeeks = existingWeeks.filter { (wStart, _) ->
+        wStart.toEnglishDigits().trim().startsWith(monthPrefix)
+    }
+    val numRegex = Regex("""^${Regex.escape(monthName)}\s+(\d+)$""")
+    val usedNumbers = sameMonthWeeks.mapNotNull { (_, wName) ->
+        numRegex.find(wName.toEnglishDigits().trim())?.groupValues?.getOrNull(1)?.toIntOrNull()
+    }.toSet()
+    val nextNum = maxOf(usedNumbers.maxOrNull() ?: 0, sameMonthWeeks.size) + 1
+    return "$monthName $nextNum"
+}

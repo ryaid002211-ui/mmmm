@@ -38,6 +38,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.*
 import com.example.ui.screens.EnglishDatePickerDialog
+import com.example.ui.suggestMonthWeekName
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.themeHeaderBrush
@@ -158,12 +159,17 @@ private fun MenuActionRow(icon: String, label: String, onClick: () -> Unit) {
 @Composable
 internal fun WeekFormDialog(
     existing: DailySellerWeek?,
+    existingWeeks: List<DailySellerWeek> = emptyList(),
     onSave: (name: String, startDate: String, endDate: String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var name by remember(existing?.id) { mutableStateOf(existing?.name.orEmpty()) }
+    val existingWeekPairs = remember(existingWeeks) { existingWeeks.map { it.startDate to it.name } }
     var startDate by remember(existing?.id) { mutableStateOf(existing?.startDate?.ifBlank { todayIso() } ?: todayIso()) }
     var endDate by remember(existing?.id) { mutableStateOf(existing?.endDate?.ifBlank { todayIso() } ?: todayIso()) }
+    var nameManuallyEdited by remember(existing?.id) { mutableStateOf(existing != null) }
+    var name by remember(existing?.id) {
+        mutableStateOf(existing?.name ?: suggestMonthWeekName(startDate, existingWeekPairs))
+    }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var pickingStart by remember { mutableStateOf(false) }
     var pickingEnd by remember { mutableStateOf(false) }
@@ -178,9 +184,13 @@ internal fun WeekFormDialog(
                 }
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.toEnglishDigits(); errorMsg = null },
+                    onValueChange = {
+                        name = it.toEnglishDigits()
+                        nameManuallyEdited = true
+                        errorMsg = null
+                    },
                     label = { Text("اسم الأسبوع") },
-                    placeholder = { Text("مثال: الأسبوع الأول") },
+                    placeholder = { Text("مثال: ديسمبر 1") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("daily_week_name_input")
                 )
@@ -215,9 +225,24 @@ internal fun WeekFormDialog(
     if (pickingStart) {
         EnglishDatePickerDialog(
             initialDateIso = startDate,
-            onDateSelected = { startDate = it.toEnglishDigits(); pickingStart = false },
+            onDateSelected = {
+                val newStart = it.toEnglishDigits()
+                startDate = newStart
+                if (endDate.isNotBlank() && endDate < newStart) endDate = newStart
+                if (existing == null && !nameManuallyEdited) {
+                    name = suggestMonthWeekName(newStart, existingWeekPairs)
+                }
+                pickingStart = false
+            },
             onDismiss = { pickingStart = false },
-            onClear = { startDate = todayIso(); pickingStart = false }
+            onClear = {
+                val newStart = todayIso()
+                startDate = newStart
+                if (existing == null && !nameManuallyEdited) {
+                    name = suggestMonthWeekName(newStart, existingWeekPairs)
+                }
+                pickingStart = false
+            }
         )
     }
     if (pickingEnd) {

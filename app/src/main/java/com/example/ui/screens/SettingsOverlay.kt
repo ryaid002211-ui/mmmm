@@ -18,13 +18,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,7 +48,6 @@ import com.example.ui.AndroidActions
 import com.example.ui.YafaceDropdown
 import com.example.ui.theme.*
 import com.example.ui.screens.docdesigner.DocumentDesignerScreen
-import java.util.UUID
 
 data class SettingsMenuItem(
     val key: String,
@@ -55,13 +57,14 @@ data class SettingsMenuItem(
 )
 
 val ALL_SETTINGS_ITEMS = listOf(
-    SettingsMenuItem("activation", "🔑", "تفعيل التطبيق"),
+    SettingsMenuItem("activation", "🔑", "تفعيل التطبيق والترخيص"),
     SettingsMenuItem("profile", "👤", "الملف الشخصي"),
     SettingsMenuItem("baseCurrency", "💱", "عملة التطبيق"),
     SettingsMenuItem("messages", "💬", "الرسائل والواتس"),
     SettingsMenuItem("printing", "🖨️", "إعدادات الطباعة"),
     SettingsMenuItem("privateAccounts", "👥", "الحسابات الخصوصية", "إعدادات الصفحة والإرسال والطباعة"),
-    SettingsMenuItem("accountFolders", "📁", "فلترة الحسابات في مجلدات", "تفعيل أو إلغاء عرض المجلدات"),
+    SettingsMenuItem("accountFolders", "📁", "فلترة الحسابات في أماكن", "تفعيل أو إلغاء عرض الأماكن"),
+    SettingsMenuItem("qatTypes", "🌿", "تفعيل أو إلغاء الشروات", "إظهار أو إخفاء أنواع الشروات"),
     SettingsMenuItem("appLock", "🔒", "قفل التطبيق", "رمز سري / بصمة الإصبع"),
     SettingsMenuItem("gdriveBackup", "☁️", "إعدادات النسخ الاحتياطي", "جوجل درايف والمزامنة والاستعادة"),
     SettingsMenuItem("permissions", "🛡️", "الأذونات", "إدارة صلاحيات التطبيق"),
@@ -69,6 +72,69 @@ val ALL_SETTINGS_ITEMS = listOf(
     SettingsMenuItem("askAi", "🤖", "اسأل الذكاء الاصطناعي"),
     SettingsMenuItem("support", "🎧", "واتساب الدعم")
 )
+
+@Composable
+fun SettingsDrawerList(
+    onSelectPage: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .navigationBarsPadding(),
+        contentPadding = PaddingValues(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        items(ALL_SETTINGS_ITEMS) { item ->
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelectPage(item.key) }
+                    .testTag("settings_item_${item.key}"),
+                shape = RoundedCornerShape(30.dp),
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(13.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(item.icon, fontSize = 19.sp)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            item.label,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (item.subtitle.isNotBlank()) {
+                            Text(
+                                item.subtitle,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(
+                        Icons.Default.ChevronLeft,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
 
 @Composable
 fun SettingsDrawerSheet(
@@ -93,87 +159,10 @@ fun SettingsDrawerSheet(
             color = MaterialTheme.colorScheme.background,
             shadowElevation = 16.dp
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header unified with active app theme
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(themeHeaderBrush())
-                        .statusBarsPadding()
-                        .padding(horizontal = 18.dp, vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("الإعدادات", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp)
-                        Text("تخصيص التطبيق", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
-                    }
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = "إغلاق", tint = Color.White)
-                    }
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .weight(1f)
-                        .navigationBarsPadding(),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(ALL_SETTINGS_ITEMS) { item ->
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onSelectPage(item.key) },
-                            shape = RoundedCornerShape(30.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 2.dp
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(13.dp))
-                                        .background(MaterialTheme.colorScheme.primaryContainer),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(item.icon, fontSize = 19.sp)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        item.label,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    if (item.subtitle.isNotBlank()) {
-                                        Text(
-                                            item.subtitle,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Icon(
-                                    Icons.Default.ChevronLeft,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+            SettingsDrawerList(
+                onSelectPage = onSelectPage,
+                modifier = Modifier.statusBarsPadding()
+            )
         }
     }
 }
@@ -232,6 +221,16 @@ fun SettingsSubPageScreen(
         return
     }
 
+    if (pageKey == "profile") {
+        PersonalProfileScreen(onClose = onClose)
+        return
+    }
+
+    if (pageKey == "activation") {
+        ActivationSettingsScreen(onClose = onClose)
+        return
+    }
+
     if (pageKey == "gdriveBackup") {
         GoogleDriveBackupScreen(
             onExportLocal = { exportLauncher.launch("yaface_backup_${todayIso()}.json") },
@@ -281,80 +280,17 @@ fun SettingsSubPageScreen(
         ) {
             SettingsCard {
                 when (pageKey) {
-                    "activation" -> {
-                        var code by remember { mutableStateOf(s.activationCode) }
-                        Text("🔑 تفعيل التطبيق", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        SettingsNote(
-                            if (s.activated) "حالة التطبيق: مفعّل محليًا"
-                            else "حالة التطبيق: يعمل بالوضع التجريبي — لا يوجد خادم تحقق ترخيص مرفق."
-                        )
-                        SettingsRowText("رقم الجهاز", s.deviceId.ifBlank { "سيتم إنشاؤه عند الحفظ" })
-                        OutlinedTextField(value = code, onValueChange = { code = it.toEnglishDigits() }, label = { Text("رمز التفعيل") }, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                if (code.isBlank()) {
-                                    StoreRepository.showToast("أدخل رمز التفعيل أولاً")
-                                } else {
-                                    StoreRepository.update { st ->
-                                        st.settings.activated = true
-                                        st.settings.activationCode = code.trim()
-                                        if (st.settings.deviceId.isBlank()) {
-                                            st.settings.deviceId = "DEV-" + UUID.randomUUID().toString().take(8).uppercase()
-                                        }
-                                    }
-                                    StoreRepository.showToast("تم حفظ التفعيل المحلي")
-                                }
-                            }, modifier = Modifier.weight(1f)) { Text("حفظ رمز التفعيل") }
-                            OutlinedButton(onClick = {
-                                StoreRepository.update { st ->
-                                    st.settings.activated = false
-                                    st.settings.activationCode = ""
-                                }
-                                code = ""
-                                StoreRepository.showToast("تم إلغاء التفعيل المحلي")
-                            }, modifier = Modifier.weight(1f)) { Text("إلغاء التفعيل") }
-                        }
-                        SettingsRowText("الإصدار", "الإداري الشامل برو")
-                    }
-
-                    "profile" -> {
-                        var storeName by remember { mutableStateOf(s.store) }
-                        var owner by remember { mutableStateOf(s.owner) }
-                        var phone by remember { mutableStateOf(s.phone) }
-                        var address by remember { mutableStateOf(s.address) }
-                        var email by remember { mutableStateOf(s.email) }
-                        var note by remember { mutableStateOf(s.profileNote) }
-                        Text("👤 الملف الشخصي", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = storeName, onValueChange = { storeName = it.toEnglishDigits() }, label = { Text("اسم المنشأة") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = owner, onValueChange = { owner = it.toEnglishDigits() }, label = { Text("اسم صاحب المنشأة") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = phone, onValueChange = { phone = it.toEnglishDigits() }, label = { Text("رقم الهاتف") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = address, onValueChange = { address = it.toEnglishDigits() }, label = { Text("العنوان") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = email, onValueChange = { email = it.toEnglishDigits() }, label = { Text("البريد الإلكتروني") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = note, onValueChange = { note = it.toEnglishDigits() }, label = { Text("ملاحظات الملف الشخصي") }, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            StoreRepository.update { st ->
-                                st.settings.store = storeName.trim().ifBlank { st.settings.store }
-                                st.settings.owner = owner.trim()
-                                st.settings.phone = phone.trim()
-                                st.settings.address = address.trim()
-                                st.settings.email = email.trim()
-                                st.settings.profileNote = note.trim()
-                            }
-                            StoreRepository.showToast("تم حفظ بيانات الملف الشخصي")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("💾 حفظ بيانات الملف الشخصي") }
-                    }
-
                     "baseCurrency" -> {
                         val currencyList = store.currencies.ifEmpty {
                             listOf(CurrencyItem("يمني قديم", 1.0), CurrencyItem("يمني جديد", 1.0))
                         }
-                        var baseCur by remember(s.currency) { mutableStateOf(s.currency.ifBlank { "يمني قديم" }) }
-                        var rentCur by remember(s.rentCurrency) { mutableStateOf(s.rentCurrency.ifBlank { "يمني جديد" }) }
-                        var supplierCur by remember(s.supplierCurrency) { mutableStateOf(s.supplierCurrency.ifBlank { "يمني قديم" }) }
-                        var expenseOwnerCur by remember(s.expenseOwnerCurrency) { mutableStateOf(s.expenseOwnerCurrency.ifBlank { "يمني قديم" }) }
-                        var profitCur by remember(s.profitCurrency) { mutableStateOf(s.profitCurrency.ifBlank { "يمني جديد" }) }
-                        var customerCur by remember(s.customerCurrency) { mutableStateOf(s.customerCurrency.ifBlank { "يمني جديد" }) }
-                        var purchaseCur by remember(s.purchaseCurrency) { mutableStateOf(s.purchaseCurrency) }
+                        val baseCur = s.currency.ifBlank { "يمني قديم" }
+                        val rentCur = s.rentCurrency.ifBlank { "يمني جديد" }
+                        val supplierCur = s.supplierCurrency.ifBlank { "يمني قديم" }
+                        val expenseOwnerCur = s.expenseOwnerCurrency.ifBlank { "يمني قديم" }
+                        val profitCur = s.profitCurrency.ifBlank { "يمني جديد" }
+                        val customerCur = s.customerCurrency.ifBlank { "يمني جديد" }
+                        val purchaseCur = s.purchaseCurrency
                         var showPurchaseMenu by remember { mutableStateOf(false) }
 
                         val effectiveLabel: (String) -> String = { raw ->
@@ -363,12 +299,23 @@ fun SettingsSubPageScreen(
                         }
 
                         Text("💱 عملة التطبيق الأساسية", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
+                        SettingsNote("يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.")
                         YafaceDropdown(
                             label = "العملة الأساسية للتطبيق",
                             items = currencyList,
                             selected = currencyList.find { it.name == baseCur },
                             itemLabel = { it.displayLabel() },
-                            onSelect = { baseCur = it.name }
+                            onSelect = { picked ->
+                                StoreRepository.update { st ->
+                                    val factor = st.currencies.find { it.name == picked.name }?.rate ?: 1.0
+                                    if (factor > 0) {
+                                        st.currencies.forEach { it.rate = round2(it.rate / factor).coerceAtLeast(0.0001) }
+                                    }
+                                    st.currencies.find { it.name == picked.name }?.rate = 1.0
+                                    st.settings.currency = picked.name
+                                    st.settings.southCurrency = "يمني جديد"
+                                }
+                            }
                         )
 
                         Spacer(Modifier.height(4.dp))
@@ -386,41 +333,41 @@ fun SettingsSubPageScreen(
                                 YafaceDropdown(
                                     label = "حسابات الاجارات جديد",
                                     items = currencyList,
-                                    selected = currencyList.find { it.name == rentCur.ifBlank { "يمني جديد" } },
+                                    selected = currencyList.find { it.name == rentCur },
                                     itemLabel = { it.displayLabel() },
-                                    onSelect = { rentCur = it.name },
+                                    onSelect = { picked -> StoreRepository.update { it.settings.rentCurrency = picked.name } },
                                     modifier = Modifier.testTag("cur_pick_rent")
                                 )
                                 YafaceDropdown(
-                                    label = "حسابات الموردين",
+                                    label = "حسابات الرعية",
                                     items = currencyList,
-                                    selected = currencyList.find { it.name == supplierCur.ifBlank { "يمني قديم" } },
+                                    selected = currencyList.find { it.name == supplierCur },
                                     itemLabel = { it.displayLabel() },
-                                    onSelect = { supplierCur = it.name },
+                                    onSelect = { picked -> StoreRepository.update { it.settings.supplierCurrency = picked.name } },
                                     modifier = Modifier.testTag("cur_pick_supplier")
                                 )
                                 YafaceDropdown(
                                     label = "حسابات المصروفات للعمال والمواد",
                                     items = currencyList,
-                                    selected = currencyList.find { it.name == expenseOwnerCur.ifBlank { "يمني قديم" } },
+                                    selected = currencyList.find { it.name == expenseOwnerCur },
                                     itemLabel = { it.displayLabel() },
-                                    onSelect = { expenseOwnerCur = it.name },
+                                    onSelect = { picked -> StoreRepository.update { it.settings.expenseOwnerCurrency = picked.name } },
                                     modifier = Modifier.testTag("cur_pick_expense_owner")
                                 )
                                 YafaceDropdown(
                                     label = "حسابات الأرباح للبياع والمورد",
                                     items = currencyList,
-                                    selected = currencyList.find { it.name == profitCur.ifBlank { "يمني جديد" } },
+                                    selected = currencyList.find { it.name == profitCur },
                                     itemLabel = { it.displayLabel() },
-                                    onSelect = { profitCur = it.name },
+                                    onSelect = { picked -> StoreRepository.update { it.settings.profitCurrency = picked.name } },
                                     modifier = Modifier.testTag("cur_pick_profit")
                                 )
                                 YafaceDropdown(
                                     label = "حسابات البياعين",
                                     items = currencyList,
-                                    selected = currencyList.find { it.name == customerCur.ifBlank { "يمني قديم" } },
+                                    selected = currencyList.find { it.name == customerCur },
                                     itemLabel = { it.displayLabel() },
-                                    onSelect = { customerCur = it.name },
+                                    onSelect = { picked -> StoreRepository.update { it.settings.customerCurrency = picked.name } },
                                     modifier = Modifier.testTag("cur_pick_customer")
                                 )
                             }
@@ -465,7 +412,7 @@ fun SettingsSubPageScreen(
                                             DropdownMenuItem(
                                                 text = { Text(c.displayLabel()) },
                                                 onClick = {
-                                                    purchaseCur = c.name
+                                                    StoreRepository.update { it.settings.purchaseCurrency = c.name }
                                                     showPurchaseMenu = false
                                                 }
                                             )
@@ -473,7 +420,7 @@ fun SettingsSubPageScreen(
                                     }
                                 }
                                 Text(
-                                    text = "تُفعَّل تلقائياً لكل من:\n• الشرائ من الرعيه\n• تقسيم الخرج قديم\n• موزع القات\n• تقسيم خرج الاجارات جديد\n• الاسابيع\n• فواتير المصروفات\n• حسابات تنقيص من حسابات الرعيه",
+                                    text = "تُفعَّل تلقائياً لكل من:\n• الشرائ من الرعيه\n• تقسيم الخرج قديم\n• موزع القات\n• تقسيم خرج الاجارات جديد\n• الاسابيع\n• فواتير المصروفات",
                                     fontSize = 12.sp,
                                     lineHeight = 18.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -529,30 +476,6 @@ fun SettingsSubPageScreen(
                         }
 
                         SettingsNote("أضف أي عملة أخرى من قسم «العملات» لتظهر في قوائم الاختيار أعلاه.")
-                        Button(
-                            onClick = {
-                                StoreRepository.update { st ->
-                                    val factor = st.currencies.find { it.name == baseCur }?.rate ?: 1.0
-                                    if (factor > 0) {
-                                        st.currencies.forEach { it.rate = round2(it.rate / factor).coerceAtLeast(0.0001) }
-                                    }
-                                    st.currencies.find { it.name == baseCur }?.rate = 1.0
-                                    st.settings.currency = baseCur
-                                    st.settings.southCurrency = "يمني جديد"
-                                    st.settings.rentCurrency = rentCur
-                                    st.settings.supplierCurrency = supplierCur
-                                    st.settings.expenseOwnerCurrency = expenseOwnerCur
-                                    st.settings.profitCurrency = profitCur
-                                    st.settings.customerCurrency = customerCur
-                                    st.settings.purchaseCurrency = purchaseCur
-                                }
-                                StoreRepository.showToast("تم حفظ إعدادات عملات التطبيق والحسابات")
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("save_account_currencies_btn")
-                        ) { Text("حفظ العملات", fontWeight = FontWeight.Bold) }
                     }
 
                     "currencies" -> {
@@ -1313,87 +1236,79 @@ fun SettingsSubPageScreen(
                         SettingsSwitchRow("تقليل المسافات", compact) { v ->
                             StoreRepository.update { st -> st.settings.compactUi = v }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                StoreRepository.update { st ->
-                                    st.settings.themeColor = themeHex
-                                    st.settings.backgroundColor = bgHex
-                                    st.settings.designStyle = designStyle
-                                    st.settings.language = lang
-                                    st.settings.frameShape = shape
-                                    st.settings.fontFamily = fontFam
-                                    st.settings.fontWeight = fontWt
-                                    st.settings.darkMode = darkMode
-                                    st.settings.compactUi = compact
-                                    st.settings.shadows = shadows
-                                }
-                                StoreRepository.showToast("تم تأكيد وحفظ المظهر والتصميم والخلفية")
-                            }, modifier = Modifier.weight(1f)) { Text("حفظ وتطبيق") }
-                            OutlinedButton(onClick = {
-                                StoreRepository.update { st ->
-                                    st.settings.themeColor = "#07549B"
-                                    st.settings.backgroundColor = ""
-                                    st.settings.designStyle = "material"
-                                    st.settings.language = "ar"
-                                    st.settings.frameShape = "rounded"
-                                    st.settings.fontFamily = "cairo"
-                                    st.settings.fontWeight = "normal"
-                                    st.settings.darkMode = false
-                                    st.settings.compactUi = false
-                                    st.settings.shadows = true
-                                }
-                                StoreRepository.showToast("تمت استعادة المظهر الافتراضي")
-                            }, modifier = Modifier.weight(1f)) { Text("الافتراضي") }
-                        }
+                        OutlinedButton(onClick = {
+                            StoreRepository.update { st ->
+                                st.settings.themeColor = "#07549B"
+                                st.settings.backgroundColor = ""
+                                st.settings.designStyle = "material"
+                                st.settings.language = "ar"
+                                st.settings.frameShape = "rounded"
+                                st.settings.fontFamily = "readex"
+                                st.settings.fontWeight = "normal"
+                                st.settings.darkMode = false
+                                st.settings.compactUi = false
+                                st.settings.shadows = true
+                            }
+                            StoreRepository.showToast("تمت استعادة المظهر الافتراضي")
+                        }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("استعادة المظهر الافتراضي") }
                     }
 
                     "trash" -> {
-                        Text("♻️ سلة المحذوفات", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        if (store.trashItems.isEmpty()) {
-                            SettingsNote("لا توجد عناصر محذوفة محفوظة في سلة Yaface الحالية.")
-                        } else {
-                            store.trashItems.forEach { t ->
-                                SettingsRowText(t.title, "${t.kind} — ${t.date}")
-                            }
-                        }
+                        TrashBinContent()
                     }
 
                     "messages" -> {
-                        var wa by remember { mutableStateOf(s.waPhone) }
-                        var sendInv by remember { mutableStateOf(s.sendInvoiceWhatsApp) }
-                        var sendPay by remember { mutableStateOf(s.sendPaymentWhatsApp) }
                         Text("💬 إعدادات الرسائل والواتساب", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = wa, onValueChange = { wa = it.toEnglishDigits() }, label = { Text("رقم واتساب الإرسال مع رمز الدولة") }, placeholder = { Text("967xxxxxxxxx") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                        SettingsSwitchRow("إتاحة إرسال الفواتير عبر واتساب", sendInv) { sendInv = it }
-                        SettingsSwitchRow("إتاحة إشعارات السداد عبر واتساب", sendPay) { sendPay = it }
-                        Button(onClick = {
-                            StoreRepository.update { st ->
-                                st.settings.waPhone = wa.trim()
-                                st.settings.sendInvoiceWhatsApp = sendInv
-                                st.settings.sendPaymentWhatsApp = sendPay
-                            }
-                            StoreRepository.showToast("تم حفظ إعدادات الرسائل")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ الإعدادات") }
+                        SettingsNote("يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.")
+                        OutlinedTextField(
+                            value = s.waPhone,
+                            onValueChange = { v -> StoreRepository.update { it.settings.waPhone = v.toEnglishDigits() } },
+                            label = { Text("رقم واتساب الإرسال مع رمز الدولة") },
+                            placeholder = { Text("967xxxxxxxxx") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        SettingsSwitchRow("إتاحة إرسال الفواتير عبر واتساب", s.sendInvoiceWhatsApp) { v ->
+                            StoreRepository.update { it.settings.sendInvoiceWhatsApp = v }
+                        }
+                        SettingsSwitchRow("إتاحة إشعارات السداد عبر واتساب", s.sendPaymentWhatsApp) { v ->
+                            StoreRepository.update { it.settings.sendPaymentWhatsApp = v }
+                        }
                     }
 
                     "printing" -> {
-                        var paper by remember { mutableStateOf(s.printPaper) }
-                        var orient by remember { mutableStateOf(s.printOrientation) }
-                        var pHeader by remember { mutableStateOf(s.printStoreHeader) }
-                        var pDate by remember { mutableStateOf(s.printDate) }
-                        var pTime by remember { mutableStateOf(s.printTime) }
-                        var pNote by remember { mutableStateOf(s.printAccountNote) }
                         Text("🖨️ إعدادات الطباعة", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        YafaceDropdown("حجم الورق", listOf("A4", "A5", "80mm", "58mm"), paper, { it }, { paper = it })
+                        SettingsNote("يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.")
+                        YafaceDropdown("حجم الورق", listOf("A4", "A5", "80mm", "58mm"), s.printPaper, { it }, { v ->
+                            StoreRepository.update { it.settings.printPaper = v }
+                        })
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf("portrait" to "عمودي", "landscape" to "أفقي").forEach { (k, lbl) ->
-                                FilterChip(selected = orient == k, onClick = { orient = k }, label = { Text(lbl) })
+                                FilterChip(
+                                    selected = s.printOrientation == k,
+                                    onClick = { StoreRepository.update { it.settings.printOrientation = k } },
+                                    label = { Text(lbl) }
+                                )
                             }
                         }
-                        SettingsSwitchRow("طباعة اسم المنشأة في الترويسة", pHeader) { pHeader = it }
-                        SettingsSwitchRow("طباعة التاريخ", pDate) { pDate = it }
-                        SettingsSwitchRow("طباعة الوقت", pTime) { pTime = it }
-                        SettingsSwitchRow("طباعة ملاحظة الحساب", pNote) { pNote = it }
+                        SettingsSwitchRow("طباعة اسم المنشأة في الترويسة", s.printStoreHeader) { v ->
+                            StoreRepository.update { it.settings.printStoreHeader = v }
+                        }
+                        SettingsSwitchRow("طباعة التاريخ", s.printDate) { v ->
+                            StoreRepository.update {
+                                it.settings.printDate = v
+                                it.settings.docDesign.showPrintDate = v
+                            }
+                        }
+                        SettingsSwitchRow("طباعة الوقت", s.printTime) { v ->
+                            StoreRepository.update {
+                                it.settings.printTime = v
+                                it.settings.docDesign.showPrintTime = v
+                            }
+                        }
+                        SettingsSwitchRow("طباعة ملاحظة الحساب", s.printAccountNote) { v ->
+                            StoreRepository.update { it.settings.printAccountNote = v }
+                        }
                         Button(
                             onClick = { showDocDesigner = true },
                             modifier = Modifier
@@ -1406,20 +1321,6 @@ fun SettingsSubPageScreen(
                             Text("📐 إعداد المستندات (تصميم المستندات والمعاينة)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                         SettingsNote("تحكم كامل في القوالب، الترويسة والشعار، الخطوط والألوان، التواقيع والختم، التذييل، الإطار والعلامة المائية.")
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Button(onClick = {
-                            StoreRepository.update { st ->
-                                st.settings.printPaper = paper
-                                st.settings.printOrientation = orient
-                                st.settings.printStoreHeader = pHeader
-                                st.settings.printDate = pDate
-                                st.settings.printTime = pTime
-                                st.settings.printAccountNote = pNote
-                                st.settings.docDesign.showPrintDate = pDate
-                                st.settings.docDesign.showPrintTime = pTime
-                            }
-                            StoreRepository.showToast("تم حفظ إعدادات الطباعة")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ وتطبيق إعدادات الطباعة") }
                     }
 
                     "privateAccounts" -> {
@@ -1438,7 +1339,7 @@ fun SettingsSubPageScreen(
 
                     "accountFolders" -> {
                         val enabled = s.accountFoldersEnabled
-                        Text("📁 فلترة الحسابات في مجلدات", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
+                        Text("📁 فلترة الحسابات في أماكن", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
@@ -1462,16 +1363,16 @@ fun SettingsSubPageScreen(
                                     }
                                 }
                                 Text(
-                                    text = if (enabled) "ميزة المجلدات مفعّلة" else "ميزة المجلدات غير مفعّلة",
+                                    text = if (enabled) "ميزة الأماكن مفعّلة" else "ميزة الأماكن غير مفعّلة",
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 16.sp,
                                     color = if (enabled) GreenSuccess else MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = if (enabled) {
-                                        "تبدأ صفحات الحسابات الآن بصفحة المجلدات مع إمكانية إنشاء مجلدات وتوزيع الحسابات بينها."
+                                        "تبدأ صفحات الحسابات الآن بصفحة الأماكن مع إمكانية إنشاء أماكن وتوزيع الحسابات بينها."
                                     } else {
-                                        "تبدأ صفحات الحسابات مباشرة بقائمة جميع الحسابات دون المرور بصفحة المجلدات. قم بتفعيل الميزة للعودة إلى عرض المجلدات."
+                                        "تبدأ صفحات الحسابات مباشرة بقائمة جميع الحسابات دون المرور بصفحة الأماكن. قم بتفعيل الميزة للعودة إلى عرض الأماكن."
                                     },
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1483,8 +1384,8 @@ fun SettingsSubPageScreen(
                                         val next = !enabled
                                         StoreRepository.update { it.settings.accountFoldersEnabled = next }
                                         StoreRepository.showToast(
-                                            if (next) "تم تفعيل فلترة الحسابات في مجلدات"
-                                            else "تم إلغاء فلترة الحسابات في مجلدات"
+                                            if (next) "تم تفعيل فلترة الحسابات في أماكن"
+                                            else "تم إلغاء فلترة الحسابات في أماكن"
                                         )
                                     },
                                     colors = ButtonDefaults.buttonColors(
@@ -1496,44 +1397,534 @@ fun SettingsSubPageScreen(
                                         .testTag("toggle_account_folders_button")
                                 ) {
                                     Text(
-                                        text = if (enabled) "إلغاء التفعيل" else "تفعيل فلترة الحسابات في مجلدات",
+                                        text = if (enabled) "إلغاء التفعيل" else "تفعيل فلترة الحسابات في أماكن",
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
                         }
-                        SettingsSwitchRow("تفعيل فلترة الحسابات في مجلدات", enabled) { v ->
+                        SettingsSwitchRow("تفعيل فلترة الحسابات في أماكن", enabled) { v ->
                             StoreRepository.update { it.settings.accountFoldersEnabled = v }
                             StoreRepository.showToast(
-                                if (v) "تم تفعيل فلترة الحسابات في مجلدات"
-                                else "تم إلغاء فلترة الحسابات في مجلدات"
+                                if (v) "تم تفعيل فلترة الحسابات في أماكن"
+                                else "تم إلغاء فلترة الحسابات في أماكن"
                             )
                         }
-                        SettingsNote("عند التفعيل تظهر صفحة المجلدات أولاً داخل الحسابات، وعند الإلغاء تُعرض جميع الحسابات مباشرة دون فقدان أي بيانات أو مجلدات محفوظة.")
+                        SettingsNote("عند التفعيل تظهر صفحة الأماكن أولاً داخل الحسابات، وعند الإلغاء تُعرض جميع الحسابات مباشرة دون فقدان أي بيانات أو أماكن محفوظة.")
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 6.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                        )
+
+                        // Locations Management by Account Kind
+                        val folderCategories = remember {
+                            listOf(
+                                "customer" to "البياعين",
+                                "supplier" to "الرعية",
+                                "expenseOwner" to "المصروفات",
+                                "rentOwner" to "الاجارات",
+                                "profitPartner" to "الأرباح",
+                                "generalAccount" to "الخصوصية"
+                            )
+                        }
+                        var activeCategory by rememberSaveable { mutableStateOf("customer") }
+                        var showAddDialog by remember { mutableStateOf(false) }
+                        var folderToRename by remember { mutableStateOf<Folder?>(null) }
+                        var folderToDelete by remember { mutableStateOf<Folder?>(null) }
+
+                        val categoryName = folderCategories.find { it.first == activeCategory }?.second ?: ""
+                        val currentFolders = remember(store, activeCategory) {
+                            StoreRepository.folderList(store, activeCategory).toList()
+                        }
+                        val categoryAccounts = remember(store, activeCategory) {
+                            StoreRepository.accountList(store, activeCategory)
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "📍 إدارة الأماكن ($categoryName)",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 15.sp
+                            )
+                            Button(
+                                onClick = { showAddDialog = true },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.heightIn(min = 40.dp).testTag("add_location_settings_btn")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("إضافة مكان", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                        }
+
+                        // Category Chips
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            folderCategories.forEach { (catKey, catLabel) ->
+                                val isSelected = catKey == activeCategory
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = { activeCategory = catKey },
+                                    label = {
+                                        Text(
+                                            catLabel,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 12.5.sp
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                            }
+                        }
+
+                        if (currentFolders.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text("لا توجد أماكن مسجلة في هذا القسم", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                currentFolders.forEach { fldr ->
+                                    val count = categoryAccounts.count { it.folderId == fldr.id }
+                                    val isMain = isMainFolderName(fldr.name)
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (isMain) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outlineVariant),
+                                        shadowElevation = 1.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = if (isMain) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                                                    modifier = Modifier.size(38.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Text(if (isMain) "🗂️" else "📁", fontSize = 20.sp)
+                                                    }
+                                                }
+                                                Column {
+                                                    Text(
+                                                        text = fldr.name,
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 14.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = if (count > 0) "$count حسابات" else "بدون حسابات",
+                                                        fontSize = 11.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                IconButton(
+                                                    onClick = { folderToRename = fldr },
+                                                    modifier = Modifier.size(36.dp).testTag("edit_folder_${fldr.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Edit,
+                                                        contentDescription = "تعديل اسم ${fldr.name}",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { folderToDelete = fldr },
+                                                    modifier = Modifier.size(36.dp).testTag("delete_folder_${fldr.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Delete,
+                                                        contentDescription = "حذف ${fldr.name}",
+                                                        tint = RedDanger,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Dialogs for Add, Edit, Delete
+                        if (showAddDialog) {
+                            var newName by remember { mutableStateOf("") }
+                            AlertDialog(
+                                onDismissRequest = { showAddDialog = false },
+                                title = { Text("إضافة مكان جديد — $categoryName") },
+                                text = {
+                                    OutlinedTextField(
+                                        value = newName,
+                                        onValueChange = { newName = it.toEnglishDigits() },
+                                        label = { Text("اسم المكان") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("new_folder_name_input")
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val created = StoreRepository.addFolder(activeCategory, newName)
+                                            if (created != null) {
+                                                StoreRepository.showToast("تمت إضافة المكان: ${created.name}")
+                                                showAddDialog = false
+                                            } else {
+                                                StoreRepository.showToast("يرجى إدخال اسم المكان أولاً")
+                                            }
+                                        }
+                                    ) { Text("حفظ") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { showAddDialog = false }) { Text("إلغاء") }
+                                }
+                            )
+                        }
+
+                        folderToRename?.let { fldr ->
+                            var renName by remember(fldr.id) { mutableStateOf(fldr.name) }
+                            AlertDialog(
+                                onDismissRequest = { folderToRename = null },
+                                title = { Text("تعديل اسم المكان") },
+                                text = {
+                                    OutlinedTextField(
+                                        value = renName,
+                                        onValueChange = { renName = it.toEnglishDigits() },
+                                        label = { Text("اسم المكان") },
+                                        singleLine = true,
+                                        modifier = Modifier.fillMaxWidth().testTag("rename_folder_input")
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            if (renName.isBlank()) {
+                                                StoreRepository.showToast("يرجى إدخال اسم المكان أولاً")
+                                                return@Button
+                                            }
+                                            StoreRepository.renameFolder(activeCategory, fldr.id, renName)
+                                            StoreRepository.showToast("تم تعديل اسم المكان")
+                                            folderToRename = null
+                                        }
+                                    ) { Text("حفظ") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { folderToRename = null }) { Text("إلغاء") }
+                                }
+                            )
+                        }
+
+                        folderToDelete?.let { fldr ->
+                            val accCount = categoryAccounts.count { it.folderId == fldr.id }
+                            val otherFolder = currentFolders.firstOrNull { it.id != fldr.id }
+                            AlertDialog(
+                                onDismissRequest = { folderToDelete = null },
+                                title = { Text("تأكيد حذف المكان") },
+                                text = {
+                                    Text(
+                                        if (accCount > 0 && otherFolder != null)
+                                            "هل تريد حذف المكان \"${fldr.name}\"؟ يحتوي المكان على $accCount حسابات وسيتم نقلها تلقائياً إلى مكان \"${otherFolder.name}\"."
+                                        else
+                                            "هل تريد حذف المكان \"${fldr.name}\" نهائياً؟"
+                                    )
+                                },
+                                confirmButton = {
+                                    Button(
+                                        onClick = {
+                                            val err = StoreRepository.deleteFolder(activeCategory, fldr.id, otherFolder?.id)
+                                            if (err != null) {
+                                                StoreRepository.showToast(err)
+                                            } else {
+                                                StoreRepository.showToast("تم حذف المكان")
+                                            }
+                                            folderToDelete = null
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = RedDanger)
+                                    ) { Text("حذف") }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { folderToDelete = null }) { Text("إلغاء") }
+                                }
+                            )
+                        }
+                    }
+
+                    "qatTypes" -> {
+                        val allTypes = remember(store.itemGroups, store.dailySellerTypes) {
+                            StoreRepository.allQatTypeNamesForSettings(store)
+                        }
+                        val activeCount = allTypes.count { StoreRepository.isQatTypeVisible(s, it) }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "🌿 تفعيل أو إلغاء الشروات",
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontSize = 15.sp
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "$activeCount من ${allTypes.size} مفعّل",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        SettingsNote("اختر أنواع الشروات التي تتعامل بها لتظهر في المشتريات والمبيعات والتحويلات والبياعين اليوميين. إلغاء التفعيل يخفي الشروة فقط دون حذف أي بيانات سابقة.")
+
+                        if (allTypes.isEmpty()) {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Eco,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                    Text(
+                                        text = "لا توجد أنواع شروات مسجلة حالياً",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        StoreRepository.setAllQatTypesVisible(true)
+                                        StoreRepository.showToast("تم تفعيل جميع الشروات")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_qat_enable_all"),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("تفعيل الكل", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        StoreRepository.setAllQatTypesVisible(false)
+                                        StoreRepository.showToast("تم إلغاء تفعيل جميع الشروات")
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_qat_disable_all"),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text("إلغاء الكل", fontWeight = FontWeight.Bold)
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                allTypes.forEachIndexed { idx, typeName ->
+                                    val isEnabled = StoreRepository.isQatTypeVisible(s, typeName)
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 56.dp)
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .clickable {
+                                                val next = !isEnabled
+                                                StoreRepository.setQatTypeVisible(typeName, next)
+                                                StoreRepository.showToast(
+                                                    if (next) "تم تفعيل: $typeName" else "تم إلغاء تفعيل: $typeName"
+                                                )
+                                            }
+                                            .testTag("settings_qat_type_row_$idx"),
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (isEnabled) GreenSuccess.copy(alpha = 0.5f)
+                                            else MaterialTheme.colorScheme.outlineVariant
+                                        ),
+                                        shadowElevation = 1.dp
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .clip(RoundedCornerShape(12.dp))
+                                                        .background(
+                                                            if (isEnabled) GreenSuccess.copy(alpha = 0.14f)
+                                                            else MaterialTheme.colorScheme.surfaceVariant
+                                                        ),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Eco,
+                                                        contentDescription = typeName,
+                                                        tint = if (isEnabled) GreenSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Column {
+                                                    Text(
+                                                        text = typeName,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 15.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = if (isEnabled) "مفعّل" else "مخفي",
+                                                        fontSize = 11.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isEnabled) GreenSuccess else RedDanger
+                                                    )
+                                                }
+                                            }
+                                            Switch(
+                                                checked = isEnabled,
+                                                onCheckedChange = { checked ->
+                                                    StoreRepository.setQatTypeVisible(typeName, checked)
+                                                    StoreRepository.showToast(
+                                                        if (checked) "تم تفعيل: $typeName" else "تم إلغاء تفعيل: $typeName"
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("settings_toggle_qat_type_$idx")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     "appLock" -> {
-                        var lockOn by remember { mutableStateOf(s.appLockEnabled) }
-                        var bioOn by remember { mutableStateOf(s.fingerprintEnabled) }
                         var pin by remember { mutableStateOf("") }
                         var pinConfirm by remember { mutableStateOf("") }
+                        val pinMatches = pin.length >= 4 && pin == pinConfirm
                         Text("🔒 قفل التطبيق", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        SettingsSwitchRow("تفعيل قفل التطبيق", lockOn) { lockOn = it }
-                        SettingsSwitchRow("السماح بفتح القفل بالبصمة", bioOn) { bioOn = it }
-                        OutlinedTextField(value = pin, onValueChange = { pin = it.toEnglishDigits() }, label = { Text("رمز القفل (4 أرقام أو أكثر)") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = pinConfirm, onValueChange = { pinConfirm = it.toEnglishDigits() }, label = { Text("تأكيد الرمز") }, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            if (lockOn && (pin.length < 4 || pin != pinConfirm)) {
-                                StoreRepository.showToast("تحقق من الرمز وتأكيده (4 أرقام على الأقل)")
-                                return@Button
+                        SettingsNote("يتم حفظ إعدادات القفل تلقائياً؛ وعند تطابق الرمز (4 أرقام أو أكثر) يُحفظ فوراً.")
+                        SettingsSwitchRow("تفعيل قفل التطبيق", s.appLockEnabled) { v ->
+                            if (v && s.appPin.length < 4 && !pinMatches) {
+                                StoreRepository.showToast("أدخل رمز قفل (4 أرقام على الأقل) وطابقه أولاً")
+                            } else {
+                                StoreRepository.update { it.settings.appLockEnabled = v }
                             }
-                            StoreRepository.update { st ->
-                                st.settings.appLockEnabled = lockOn
-                                st.settings.fingerprintEnabled = bioOn
-                                if (pin.isNotBlank()) st.settings.appPin = pin
-                            }
-                            StoreRepository.showToast("تم حفظ إعدادات القفل")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ رمز القفل") }
+                        }
+                        SettingsSwitchRow("السماح بفتح القفل بالبصمة", s.fingerprintEnabled) { v ->
+                            StoreRepository.update { it.settings.fingerprintEnabled = v }
+                        }
+                        OutlinedTextField(
+                            value = pin,
+                            onValueChange = { raw ->
+                                val clean = raw.toEnglishDigits()
+                                pin = clean
+                                if (clean.length >= 4 && clean == pinConfirm) {
+                                    StoreRepository.update { it.settings.appPin = clean }
+                                    StoreRepository.showToast("تم حفظ رمز القفل تلقائياً")
+                                }
+                            },
+                            label = { Text("رمز القفل (4 أرقام أو أكثر)") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = pinConfirm,
+                            onValueChange = { raw ->
+                                val clean = raw.toEnglishDigits()
+                                pinConfirm = clean
+                                if (pin.length >= 4 && pin == clean) {
+                                    StoreRepository.update { it.settings.appPin = pin }
+                                    StoreRepository.showToast("تم حفظ رمز القفل تلقائياً")
+                                }
+                            },
+                            label = { Text("تأكيد الرمز") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (pin.isNotEmpty() || pinConfirm.isNotEmpty()) {
+                            Text(
+                                text = when {
+                                    pin.length < 4 -> "أدخل 4 أرقام على الأقل"
+                                    pin != pinConfirm -> "الرمزان غير متطابقين"
+                                    else -> "✓ تم تحديث رمز القفل تلقائياً"
+                                },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (pinMatches) GreenSuccess else RedDanger
+                            )
+                        }
                     }
 
                     "permissions" -> {
@@ -1610,69 +2001,76 @@ fun SettingsSubPageScreen(
                     }
 
                     "tutorial" -> {
-                        var url by remember { mutableStateOf(s.youtubeUrl) }
                         Text("▶️ شرح التطبيق", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = url, onValueChange = { url = it.toEnglishDigits() }, label = { Text("رابط شرح التطبيق على YouTube") }, modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                StoreRepository.update { it.settings.youtubeUrl = url.trim() }
-                                StoreRepository.showToast("تم حفظ الرابط")
-                            }, modifier = Modifier.weight(1f)) { Text("حفظ الرابط") }
-                            OutlinedButton(onClick = {
-                                if (url.isNotBlank()) AndroidActions.openUrl(context, url.trim())
+                        SettingsNote("يُحفظ الرابط تلقائياً عند التعديل.")
+                        OutlinedTextField(
+                            value = s.youtubeUrl,
+                            onValueChange = { v -> StoreRepository.update { it.settings.youtubeUrl = v.toEnglishDigits() } },
+                            label = { Text("رابط شرح التطبيق على YouTube") },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                val u = s.youtubeUrl.trim()
+                                if (u.isNotBlank()) AndroidActions.openUrl(context, u)
                                 else StoreRepository.showToast("أدخل رابطاً أولاً")
-                            }, modifier = Modifier.weight(1f)) { Text("فتح الشرح") }
-                        }
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text("فتح الشرح") }
                     }
 
                     "terms" -> {
-                        var text by remember { mutableStateOf(s.termsText) }
                         Text("📄 شروط الخدمة", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = text, onValueChange = { text = it.toEnglishDigits() }, minLines = 6, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            StoreRepository.update { it.settings.termsText = text }
-                            StoreRepository.showToast("تم حفظ النص")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ النص") }
+                        SettingsNote("يُحفظ النص تلقائياً عند التعديل.")
+                        OutlinedTextField(
+                            value = s.termsText,
+                            onValueChange = { v -> StoreRepository.update { it.settings.termsText = v.toEnglishDigits() } },
+                            minLines = 6,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     "privacy" -> {
-                        var text by remember { mutableStateOf(s.privacyText) }
                         Text("🔐 سياسة الخصوصية", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = text, onValueChange = { text = it.toEnglishDigits() }, minLines = 6, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            StoreRepository.update { it.settings.privacyText = text }
-                            StoreRepository.showToast("تم حفظ النص")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ النص") }
+                        SettingsNote("يُحفظ النص تلقائياً عند التعديل.")
+                        OutlinedTextField(
+                            value = s.privacyText,
+                            onValueChange = { v -> StoreRepository.update { it.settings.privacyText = v.toEnglishDigits() } },
+                            minLines = 6,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     "contact" -> {
-                        var phone by remember { mutableStateOf(s.contactPhone) }
-                        var email by remember { mutableStateOf(s.contactEmail) }
-                        Text("📞 تواصل معنا", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = phone, onValueChange = { phone = it.toEnglishDigits() }, label = { Text("رقم التواصل") }, modifier = Modifier.fillMaxWidth())
-                        OutlinedTextField(value = email, onValueChange = { email = it.toEnglishDigits() }, label = { Text("البريد الإلكتروني") }, modifier = Modifier.fillMaxWidth())
-                        Button(onClick = {
-                            StoreRepository.update { st ->
-                                st.settings.contactPhone = phone.trim()
-                                st.settings.contactEmail = email.trim()
-                            }
-                            StoreRepository.showToast("تم حفظ بيانات التواصل")
-                        }, modifier = Modifier.fillMaxWidth()) { Text("حفظ بيانات التواصل") }
+                        Text("📞 تواصل معنا عبر واتساب", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
+                        SettingsNote("انقر الزر أدناه للتواصل المباشر مع الدعم والإدارة عبر واتساب.")
+                        Button(
+                            onClick = {
+                                AndroidActions.openWhatsApp(context, "967773544574", "مرحباً، أحتاج تواصل بخصوص تطبيق الإداري الشامل للقات")
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("💬 مراسلة عبر واتساب (00967773544574)", fontWeight = FontWeight.ExtraBold)
+                        }
                     }
 
                     "support" -> {
-                        var phone by remember { mutableStateOf(s.supportPhone) }
                         Text("🟢 واتساب الدعم", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
-                        OutlinedTextField(value = phone, onValueChange = { phone = it.toEnglishDigits() }, label = { Text("رقم واتساب الدعم مع رمز الدولة") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth())
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                StoreRepository.update { it.settings.supportPhone = phone.trim() }
-                                StoreRepository.showToast("تم حفظ الرقم")
-                            }, modifier = Modifier.weight(1f)) { Text("حفظ الرقم") }
-                            OutlinedButton(onClick = {
-                                AndroidActions.openWhatsApp(context, phone, "مرحباً، أحتاج دعماً لتطبيق الإداري الشامل برو")
-                            }, modifier = Modifier.weight(1f)) { Text("فتح واتساب الدعم") }
-                        }
+                        SettingsNote("يُحفظ الرقم تلقائياً عند التعديل.")
+                        OutlinedTextField(
+                            value = s.supportPhone,
+                            onValueChange = { v -> StoreRepository.update { it.settings.supportPhone = v.toEnglishDigits() } },
+                            label = { Text("رقم واتساب الدعم مع رمز الدولة") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            onClick = {
+                                AndroidActions.openWhatsApp(context, s.supportPhone, "مرحباً، أحتاج دعماً لتطبيق الإداري الشامل برو")
+                            },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) { Text("فتح واتساب الدعم") }
                     }
 
                     "share" -> {

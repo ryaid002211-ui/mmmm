@@ -12,7 +12,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
@@ -74,49 +76,27 @@ fun contrastingBorderColor(
 @Composable
 fun themeHeaderBrush(): Brush {
     val primary = MaterialTheme.colorScheme.primary
-    val spec = LocalDesignStyleSpec.current
-    return when (spec.headerMode) {
-        AppHeaderMode.FLAT -> Brush.verticalGradient(listOf(primary, primary))
-        AppHeaderMode.ROYAL -> Brush.verticalGradient(listOf(primary.lighten(0.08f), primary.darken(0.55f)))
-        AppHeaderMode.GLASS -> Brush.verticalGradient(listOf(primary.lighten(0.18f), primary.darken(0.84f)))
-        AppHeaderMode.DARK -> Brush.verticalGradient(listOf(primary.darken(0.75f), primary.darken(0.45f)))
-        AppHeaderMode.NEOBRUTAL -> Brush.verticalGradient(listOf(primary.lighten(0.04f), primary.darken(0.92f)))
-        AppHeaderMode.GRADIENT -> Brush.verticalGradient(listOf(primary, primary.darken(0.70f)))
-    }
+    return Brush.verticalGradient(listOf(primary, primary.darken(0.70f)))
 }
 
 @Composable
 fun themeHeaderHorizontalBrush(): Brush {
     val primary = MaterialTheme.colorScheme.primary
-    val spec = LocalDesignStyleSpec.current
-    return when (spec.headerMode) {
-        AppHeaderMode.FLAT -> Brush.horizontalGradient(listOf(primary, primary))
-        AppHeaderMode.ROYAL -> Brush.horizontalGradient(listOf(primary.lighten(0.08f), primary.darken(0.55f)))
-        AppHeaderMode.GLASS -> Brush.horizontalGradient(listOf(primary.lighten(0.18f), primary.darken(0.84f)))
-        AppHeaderMode.DARK -> Brush.horizontalGradient(listOf(primary.darken(0.75f), primary.darken(0.45f)))
-        AppHeaderMode.NEOBRUTAL -> Brush.horizontalGradient(listOf(primary.lighten(0.04f), primary.darken(0.92f)))
-        AppHeaderMode.GRADIENT -> Brush.horizontalGradient(listOf(primary, primary.darken(0.70f)))
-    }
+    return Brush.horizontalGradient(listOf(primary, primary.darken(0.70f)))
 }
 
 private fun yafaceLightColors(
     primary: Color,
-    customBg: Color?,
-    style: AppDesignStyle
+    customBg: Color?
 ) = run {
     val bg = customBg ?: lerp(AppBgLight, primary, 0.09f)
     val bgIsDark = bg.luminance() < 0.35f
-    val baseSurface = if (bgIsDark) lerp(SurfaceDark, primary, 0.08f) else SurfaceLight
-    val surface = if (style.surfaceWarmthAlpha > 0f && !bgIsDark) {
-        lerp(baseSurface, style.surfaceWarmth, style.surfaceWarmthAlpha)
-    } else {
-        baseSurface.copy(alpha = style.cardAlpha)
-    }
+    val surface = if (bgIsDark) lerp(SurfaceDark, primary, 0.08f) else SurfaceLight
     val outlineColor = contrastingBorderColor(bg, alpha = 0.65f)
     val outlineVariantColor = contrastingBorderColor(
         background = bg,
         preferred = primary,
-        alpha = (style.borderAlpha + 0.35f).coerceIn(0.55f, 0.94f)
+        alpha = 0.63f
     )
     lightColorScheme(
         primary = primary,
@@ -148,8 +128,7 @@ private fun yafaceLightColors(
 
 private fun yafaceDarkColors(
     primary: Color,
-    customBg: Color?,
-    style: AppDesignStyle
+    customBg: Color?
 ) = run {
     val bg = customBg ?: lerp(AppBgDark, primary, 0.15f)
     val bgIsLight = bg.luminance() > 0.60f
@@ -157,7 +136,7 @@ private fun yafaceDarkColors(
     val outlineVariantColor = contrastingBorderColor(
         background = bg,
         preferred = primary,
-        alpha = (style.borderAlpha + 0.38f).coerceIn(0.58f, 0.95f)
+        alpha = 0.66f
     )
     darkColorScheme(
         primary = primary,
@@ -172,7 +151,7 @@ private fun yafaceDarkColors(
         onTertiary = Color(0xFF064E3B),
         background = bg,
         onBackground = if (bgIsLight) TextPrimaryLight else TextPrimaryDark,
-        surface = lerp(SurfaceDark, primary, 0.08f).copy(alpha = style.cardAlpha),
+        surface = lerp(SurfaceDark, primary, 0.08f),
         onSurface = TextPrimaryDark,
         surfaceVariant = lerp(SurfaceMutedDark, primary, 0.15f),
         onSurfaceVariant = TextMutedDark,
@@ -193,7 +172,7 @@ fun MyApplicationTheme(
     designStyle: String = "material",
     frameShape: String = "rounded",
     language: String = "ar",
-    fontFamily: String = "cairo",
+    fontFamily: String = "readex",
     fontWeight: String = "normal",
     content: @Composable () -> Unit
 ) {
@@ -203,9 +182,9 @@ fun MyApplicationTheme(
         else parseHexColor(backgroundColorHex, Color.Transparent).takeIf { it.alpha > 0f }
     }
     val styleSpec = remember(designStyle) { designStyleByKey(designStyle) }
-    val colors = remember(darkTheme, primary, customBg, styleSpec) {
-        if (darkTheme) yafaceDarkColors(primary, customBg, styleSpec)
-        else yafaceLightColors(primary, customBg, styleSpec)
+    val colors = remember(darkTheme, primary, customBg) {
+        if (darkTheme) yafaceDarkColors(primary, customBg)
+        else yafaceLightColors(primary, customBg)
     }
     val typography = remember(fontFamily, fontWeight) {
         buildYafaceTypography(fontFamily, fontWeight)
@@ -222,9 +201,14 @@ fun MyApplicationTheme(
         large = RoundedCornerShape(cornerDp + 3.dp)
     )
     val direction = if (language == "en") LayoutDirection.Ltr else LayoutDirection.Rtl
+    val baseDensity = LocalDensity.current
+    val scaledDensity = remember(baseDensity.density, baseDensity.fontScale) {
+        Density(density = baseDensity.density, fontScale = baseDensity.fontScale * 0.70f)
+    }
 
     CompositionLocalProvider(
         LocalLayoutDirection provides direction,
+        LocalDensity provides scaledDensity,
         LocalDesignStyleSpec provides styleSpec
     ) {
         MaterialTheme(

@@ -67,9 +67,8 @@ fun SellerExchangeRateScreen(
 
     val selectedIds = remember(selectedGroupId, orderedCustomers.map { it.id }) {
         mutableStateMapOf<Long, Boolean>().apply {
-            val withData = sellerRows.filter { it.second.oldTotal > 0.0 }.map { it.first.id }.toSet()
             orderedCustomers.forEach { c ->
-                put(c.id, if (withData.isNotEmpty()) c.id in withData else false)
+                put(c.id, false)
             }
         }
     }

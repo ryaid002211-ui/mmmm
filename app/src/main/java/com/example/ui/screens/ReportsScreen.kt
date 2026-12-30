@@ -19,6 +19,7 @@ import com.example.data.*
 import com.example.ui.AndroidActions
 import com.example.ui.EmptyPlaceholder
 import com.example.ui.GoldBorderCard
+import com.example.ui.PrintHtmlTemplates
 import com.example.ui.SummaryStatCard
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.RedDanger
@@ -75,18 +76,30 @@ fun ReportsScreen(onBack: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Button(onClick = {
-            val lines = listOf(
-                "البضاعة: شراء ${fmt(buyCost)} / بيع ${fmt(buyPrice)}",
-                "المباعة: تكلفة ${fmt(soldCost)} / بيع ${fmt(soldPrice)}",
-                "الباقي بالمخزن: تكلفة ${fmt(remCost)} / بيع ${fmt(remPrice)}",
-                "المبيعات النقدية: ${StoreRepository.fmtAmount(cashSalesIn, base)}",
-                "فوارق العملات: لكم ${fmt(fxGain)} / عليكم ${fmt(fxLoss)}",
-                "الرصيد في الصناديق: ${StoreRepository.fmtAmount(boxesTotal, base)}",
-                "مجمل الربح: ${StoreRepository.fmtAmount(gross, base)}",
-                "المصروفات: ${StoreRepository.fmtAmount(opex, base)}",
-                "صافي الربح: ${StoreRepository.fmtAmount(net, base)}"
-            )
-            AndroidActions.printPlainReport(context, "تقارير الأرباح — ${store.settings.store}", lines)
+            val esc = PrintHtmlTemplates::escapeHtml
+            val fxNetCls = if (fxNet >= 0.0) "amt-green" else "amt-red"
+            val netCls = if (net >= 0.0) "amt-green" else "amt-red"
+            val boxesCls = if (boxesTotal >= 0.0) "amt-green" else "amt-red"
+            val body = """
+<table class="print-table">
+<thead><tr><th>البند</th><th>التفاصيل / المبلغ</th></tr></thead>
+<tbody>
+<tr><td>البضاعة (شراء / بيع)</td><td>شراء ${esc(fmt(buyCost))} / بيع ${esc(fmt(buyPrice))}</td></tr>
+<tr><td>المباعة (تكلفة / بيع)</td><td>تكلفة ${esc(fmt(soldCost))} / بيع ${esc(fmt(soldPrice))}</td></tr>
+<tr><td>الباقي بالمخزن (تكلفة / بيع)</td><td>تكلفة ${esc(fmt(remCost))} / بيع ${esc(fmt(remPrice))}</td></tr>
+<tr><td>المبيعات النقدية</td><td>${esc(StoreRepository.fmtAmount(cashSalesIn, base))}</td></tr>
+<tr><td>فوارق العملات لكم</td><td class="amt-green" style="font-weight:800">${esc(fmt(fxGain))}</td></tr>
+<tr><td>فوارق العملات عليكم</td><td class="amt-red" style="font-weight:800">${esc(fmt(fxLoss))}</td></tr>
+<tr><td>صافي فوارق العملات</td><td class="$fxNetCls" style="font-weight:800">${esc(StoreRepository.fmtAmount(fxNet, base))}</td></tr>
+<tr><td>الرصيد في الصناديق</td><td class="$boxesCls" style="font-weight:800">${esc(StoreRepository.fmtAmount(boxesTotal, base))}</td></tr>
+<tr><td>مجمل الربح</td><td class="amt-green" style="font-weight:800">${esc(StoreRepository.fmtAmount(gross, base))}</td></tr>
+<tr><td>المصروفات والخرج</td><td class="amt-red" style="font-weight:800">${esc(StoreRepository.fmtAmount(opex, base))}</td></tr>
+<tr><td><strong>صافي الربح النهائي</strong></td><td class="$netCls" style="font-weight:900"><strong>${esc(StoreRepository.fmtAmount(net, base))}</strong></td></tr>
+</tbody>
+</table>
+""".trimIndent()
+            val html = PrintHtmlTemplates.yafacePrintShell("تقارير الأرباح — ${store.settings.store}", body, store.settings)
+            AndroidActions.printHtml(context, "تقارير الأرباح — ${store.settings.store}", html, store.settings)
         }, modifier = Modifier.fillMaxWidth()) { Text("🖨️ طباعة التقرير") }
 
         GoldBorderCard {

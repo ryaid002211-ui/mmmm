@@ -26,7 +26,7 @@ class GoogleDriveDataBackupWorker(
         val s = StoreRepository.store.value.settings
         if (!s.gdriveConnected || !s.gdriveDataEnabled) return Result.success()
 
-        val token = GoogleDriveManager.requestSilentToken(applicationContext)
+        val token = GoogleDriveManager.requestSilentToken(applicationContext, s.gdriveEmail)
         if (token.isNullOrBlank()) {
             StoreRepository.update {
                 it.settings.gdriveLastAttemptStatus = "يحتاج إعادة ربط حساب Google"
@@ -36,9 +36,10 @@ class GoogleDriveDataBackupWorker(
 
         val deviceId = safeDeviceLabel(applicationContext, s.deviceId)
         val res = GoogleDriveManager.uploadDataBackup(
+            context = applicationContext,
             token = token,
-            folderName = s.gdriveFolderName,
-            prefix = s.gdriveBackupPrefix,
+            folderName = s.gdriveFolderName.ifBlank { GoogleDriveManager.DEFAULT_FOLDER_NAME },
+            prefix = s.gdriveBackupPrefix.ifBlank { GoogleDriveManager.DEFAULT_BACKUP_PREFIX },
             deviceId = deviceId
         )
         return if (res.isSuccess) {
@@ -65,12 +66,13 @@ class GoogleDriveImagesBackupWorker(
         val s = StoreRepository.store.value.settings
         if (!s.gdriveConnected || !s.gdriveImagesEnabled) return Result.success()
 
-        val token = GoogleDriveManager.requestSilentToken(applicationContext) ?: return Result.success()
+        val token = GoogleDriveManager.requestSilentToken(applicationContext, s.gdriveEmail) ?: return Result.success()
         val deviceId = safeDeviceLabel(applicationContext, s.deviceId)
         val res = GoogleDriveManager.uploadImagesBackup(
+            context = applicationContext,
             token = token,
-            folderName = s.gdriveFolderName,
-            prefix = s.gdriveBackupPrefix,
+            folderName = s.gdriveFolderName.ifBlank { GoogleDriveManager.DEFAULT_FOLDER_NAME },
+            prefix = s.gdriveBackupPrefix.ifBlank { GoogleDriveManager.DEFAULT_BACKUP_PREFIX },
             deviceId = deviceId
         )
         return if (res.isSuccess) {

@@ -219,7 +219,7 @@ fun SendProfitToPartnerDialog(
                         .padding(horizontal = 14.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Folder Dropdown (تحديد المجلد)
+                    // Folder Dropdown (تحديد المكان)
                     Box(modifier = Modifier.fillMaxWidth()) {
                         Surface(
                             modifier = Modifier
@@ -242,7 +242,7 @@ fun SendProfitToPartnerDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = selectedFolder?.name ?: "اختر المجلد",
+                                    text = selectedFolder?.name ?: "اختر المكان",
                                     fontSize = 15.sp,
                                     fontWeight = if (selectedFolder != null) FontWeight.Bold else FontWeight.Medium,
                                     color = if (selectedFolder != null) Color(0xFF0F172A) else Color(0xFF64748B),
@@ -253,7 +253,7 @@ fun SendProfitToPartnerDialog(
                                 )
                                 Icon(
                                     imageVector = Icons.Default.ArrowDropDown,
-                                    contentDescription = "فتح قائمة المجلدات",
+                                    contentDescription = "فتح قائمة الأماكن",
                                     tint = Color(0xFF475569)
                                 )
                             }
@@ -264,7 +264,7 @@ fun SendProfitToPartnerDialog(
                         ) {
                             if (orderedFolders.isEmpty()) {
                                 DropdownMenuItem(
-                                    text = { Text("لا توجد مجلدات") },
+                                    text = { Text("لا توجد أماكن") },
                                     onClick = { folderMenuOpen = false }
                                 )
                             } else {
@@ -296,8 +296,8 @@ fun SendProfitToPartnerDialog(
                     ) {
                         val accountPickerEnabled = selectedFolderId != null
                         val accountPlaceholder = when {
-                            selectedFolderId == null -> "حدد المجلد أولاً"
-                            folderAccounts.isEmpty() -> "لا توجد حسابات في هذا المجلد"
+                            selectedFolderId == null -> "حدد المكان أولاً"
+                            folderAccounts.isEmpty() -> "لا توجد حسابات في هذا المكان"
                             else -> "اختار الحساب"
                         }
                         Box(modifier = Modifier.weight(1f)) {
@@ -730,7 +730,7 @@ fun SendProfitToPartnerDialog(
                         Button(
                             onClick = {
                                 if (selectedFolderId == null) {
-                                    StoreRepository.showToast("حدد المجلد أولاً")
+                                    StoreRepository.showToast("حدد المكان أولاً")
                                     return@Button
                                 }
                                 val targetId = selectedPartnerId
@@ -877,7 +877,7 @@ private fun QuickAddProfitPartnerDialog(
                 )
                 if (folderError) {
                     Text(
-                        text = "يجب اختيار المجلد أولاً قبل إضافة الحساب.",
+                        text = "يجب اختيار المكان أولاً قبل إضافة الحساب.",
                         color = MaterialTheme.colorScheme.error,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
@@ -900,13 +900,13 @@ private fun QuickAddProfitPartnerDialog(
                     }
                     if (chosenFolderId.isBlank() || orderedFolders.none { it.id == chosenFolderId }) {
                         folderError = true
-                        StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+                        StoreRepository.showToast("يجب اختيار المكان أولاً قبل إضافة الحساب")
                         return@Button
                     }
                     val newId = StoreRepository.quickAddProfitPartner(name, phone, chosenFolderId, chosenPartnerRole)
                     if (newId == null) {
                         folderError = true
-                        StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+                        StoreRepository.showToast("يجب اختيار المكان أولاً قبل إضافة الحساب")
                     } else {
                         StoreRepository.showToast("تمت إضافة الحساب")
                         onCreated(newId, chosenFolderId)

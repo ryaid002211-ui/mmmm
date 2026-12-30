@@ -21,6 +21,7 @@ data class AppFontWeightOption(
 )
 
 val APP_FONT_OPTIONS = listOf(
+    AppFontOption("readex", "ريدكس برو (Readex Pro)", "الإداري الشامل 123"),
     AppFontOption("cairo", "القاهرة (Cairo)", "الإداري الشامل 123"),
     AppFontOption("tajawal", "تجوال (Tajawal)", "الإداري الشامل 123"),
     AppFontOption("almarai", "المراعي (Almarai)", "الإداري الشامل 123"),
@@ -39,7 +40,14 @@ val APP_FONT_WEIGHT_OPTIONS = listOf(
 
 private fun fontResFor(familyKey: String, weight: Int): Int {
     val w = weight.coerceIn(300, 800)
-    return when (familyKey) {
+    return when (familyKey.trim().lowercase()) {
+        "cairo" -> when {
+            w <= 350 -> R.font.cairo_300
+            w <= 450 -> R.font.cairo
+            w <= 600 -> R.font.cairo_500
+            w <= 750 -> R.font.cairo_700
+            else -> R.font.cairo_800
+        }
         "tajawal" -> when {
             w <= 350 -> R.font.tajawal_300
             w <= 450 -> R.font.tajawal
@@ -67,12 +75,12 @@ private fun fontResFor(familyKey: String, weight: Int): Int {
             else -> R.font.noto_kufi_arabic_800
         }
         "amiri" -> if (w >= 600) R.font.amiri_700 else R.font.amiri
-        else -> when { // cairo
-            w <= 350 -> R.font.cairo_300
-            w <= 450 -> R.font.cairo
-            w <= 600 -> R.font.cairo_500
-            w <= 750 -> R.font.cairo_700
-            else -> R.font.cairo_800
+        else -> when { // readex (default)
+            w <= 350 -> R.font.readex_pro_300
+            w <= 450 -> R.font.readex_pro
+            w <= 550 -> R.font.readex_pro_500
+            w <= 650 -> R.font.readex_pro_600
+            else -> R.font.readex_pro_700
         }
     }
 }
@@ -131,7 +139,7 @@ fun buildSingleWeightPreviewFont(familyKey: String, weightNumeric: Int): FontFam
     FontFamily(Font(fontResFor(familyKey, weightNumeric), FontWeight.Normal))
 
 fun buildYafaceTypography(
-    familyKey: String = "cairo",
+    familyKey: String = "readex",
     weightKey: String = "normal"
 ): Typography {
     val family = buildFontFamily(familyKey, weightKey)
@@ -211,4 +219,5 @@ fun buildYafaceTypography(
 }
 
 val CairoFontFamily: FontFamily = buildFontFamily("cairo", "normal")
-val YafaceTypography: Typography = buildYafaceTypography("cairo", "normal")
+val ReadexProFontFamily: FontFamily = buildFontFamily("readex", "normal")
+val YafaceTypography: Typography = buildYafaceTypography("readex", "normal")

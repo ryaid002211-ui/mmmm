@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -13,17 +14,26 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.Chat
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,11 +55,16 @@ import androidx.compose.ui.unit.sp
 import com.example.data.*
 import com.example.ui.*
 import com.example.ui.theme.*
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 import kotlin.math.abs
 
 @Composable
 fun AccountsHubScreen(
+    onOpenCustomers: () -> Unit,
     onOpenSuppliers: () -> Unit,
+    onOpenRentAccounts: () -> Unit,
     onOpenExpenseOwners: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -67,6 +82,20 @@ fun AccountsHubScreen(
         ) {
             GoldBorderCard(
                 modifier = Modifier.weight(1f).heightIn(min = 150.dp),
+                onClick = onOpenCustomers
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("👥", fontSize = 36.sp)
+                    Text("حسابات البياعين", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Text("أرصدة، مستحقات وحركات البياعين", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
+            }
+            GoldBorderCard(
+                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
                 onClick = onOpenSuppliers
             ) {
                 Column(
@@ -75,8 +104,27 @@ fun AccountsHubScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text("📦", fontSize = 36.sp)
-                    Text("حسابات الموردين", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Text("حسابات الرعية", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
                     Text("الأرصدة والسداد وفواتير المشتريات", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            GoldBorderCard(
+                modifier = Modifier.weight(1f).heightIn(min = 150.dp),
+                onClick = onOpenRentAccounts
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("🏢", fontSize = 36.sp)
+                    Text("حسابات الاجارات جديد", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    Text("إدارة ومتابعة حسابات الإجارات", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
                 }
             }
             GoldBorderCard(
@@ -204,7 +252,16 @@ fun AccountsScreen(
     val cur = currencies.getOrElse(curIdx) { currencies.first() }
     val curRate = if (cur.rate > 0.0) cur.rate else 1.0
     val fmtAmt: (Double) -> String = { v -> StoreRepository.fmtAmount(v / curRate, cur.name) }
-    var sortMode by remember { mutableStateOf("name") } // "name", "balanceHigh", "balanceLow"
+    val fmtNum: (Double) -> String = { v -> StoreRepository.fmt(v / curRate) }
+    val curShort = cur.symbol.trim().ifBlank { cur.name }
+    var periodMode by remember { mutableStateOf("all") } // "day", "month", "all", "year"
+    var sortField by remember { mutableStateOf("date") } // "date", "name", "balance"
+    var sortAsc by remember { mutableStateOf(false) } // false = تنازلي, true = تصاعدي
+    var filterByCurrency by remember { mutableStateOf(false) }
+    var showFilterPanel by remember { mutableStateOf(true) }
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var showBottomMenu by remember { mutableStateOf(false) }
     var dateFrom by remember { mutableStateOf("") }
     var dateTo by remember { mutableStateOf("") }
 
@@ -214,6 +271,67 @@ fun AccountsScreen(
     var editingAccount by remember { mutableStateOf<Account?>(null) }
     var addTxnMode by remember { mutableStateOf<String?>(null) }
     var showRentDistribute by remember { mutableStateOf(false) }
+
+    val applyPeriodRange: (String) -> Unit = { mode ->
+        periodMode = mode
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val cal = Calendar.getInstance()
+        when (mode) {
+            "day" -> {
+                val t = sdf.format(cal.time)
+                dateFrom = t
+                dateTo = t
+            }
+            "month" -> {
+                cal.set(Calendar.DAY_OF_MONTH, 1)
+                val start = sdf.format(cal.time)
+                cal.set(Calendar.DAY_OF_MONTH, cal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(cal.time)
+                dateFrom = start
+                dateTo = end
+            }
+            "year" -> {
+                val y = cal.get(Calendar.YEAR)
+                dateFrom = "$y-01-01"
+                dateTo = "$y-12-31"
+            }
+            else -> {
+                dateFrom = ""
+                dateTo = ""
+            }
+        }
+    }
+
+    val shiftPeriodRange: (Int) -> Unit = { step ->
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val baseCal = Calendar.getInstance()
+        runCatching {
+            if (dateFrom.isNotBlank()) baseCal.time = sdf.parse(dateFrom) ?: baseCal.time
+        }
+        when (periodMode) {
+            "day" -> {
+                baseCal.add(Calendar.DAY_OF_MONTH, step)
+                val t = sdf.format(baseCal.time)
+                dateFrom = t
+                dateTo = t
+            }
+            "month" -> {
+                baseCal.set(Calendar.DAY_OF_MONTH, 1)
+                baseCal.add(Calendar.MONTH, step)
+                val start = sdf.format(baseCal.time)
+                baseCal.set(Calendar.DAY_OF_MONTH, baseCal.getActualMaximum(Calendar.DAY_OF_MONTH))
+                val end = sdf.format(baseCal.time)
+                dateFrom = start
+                dateTo = end
+            }
+            else -> {
+                periodMode = "year"
+                val y = baseCal.get(Calendar.YEAR) + step
+                dateFrom = "$y-01-01"
+                dateTo = "$y-12-31"
+            }
+        }
+    }
 
     // Long-press menus
     var lpFolder by remember { mutableStateOf<Folder?>(null) }
@@ -225,10 +343,10 @@ fun AccountsScreen(
 
     val pageTitle = when (kind) {
         "customer" -> "حسابات البياعين"
-        "supplier" -> "حسابات الموردين"
+        "supplier" -> "حسابات الرعية"
         "expenseOwner" -> "حسابات المصروفات للعمال والمواد"
         "rentOwner" -> "حسابات الاجارات جديد"
-        "profitPartner" -> "حسابات الارباح للمورد والبياع"
+        "profitPartner" -> "حسابات الارباح للرعية والبياع"
         "generalAccount" -> "الحسابات الخصوصية"
         else -> "الحسابات"
     }
@@ -273,197 +391,329 @@ fun AccountsScreen(
             )
         }
     } else {
-        // LEVEL 1 (Folders) & LEVEL 2 (Folder Account List matching screenshot 7c038df1)
-        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                // Header unified with active app theme
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(themeHeaderBrush())
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 12.dp)
-                ) {
-                    IconButton(
-                        onClick = {
-                            if (folderFilteringEnabled && selectedFolder != null) selectedFolderId = null else onBack()
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color.White.copy(alpha = 0.14f))
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "رجوع",
-                            tint = Color.White
+        // Compute displayed accounts & totals for top bar print + bottom summary bar
+        val folderAccounts = if (folderFilteringEnabled && selectedFolder != null) {
+            accounts.filter { it.folderId == selectedFolder.id }
+        } else {
+            accounts
+        }
+        val effectiveAccounts = remember(folderAccounts, dateFrom, dateTo, sortField, sortAsc, searchQuery, kind) {
+            val q = searchQuery.trim().lowercase()
+            val list = folderAccounts
+                .filter { acc ->
+                    q.isBlank() ||
+                        acc.name.lowercase().contains(q) ||
+                        acc.phone.lowercase().contains(q) ||
+                        acc.id.toString().contains(q)
+                }
+                .map { acc ->
+                    val bal = if (kind == "customer") {
+                        if (dateFrom.isBlank() && dateTo.isBlank()) {
+                            StoreRepository.sellerControlBalance(acc, "sales")
+                        } else {
+                            round2(
+                                acc.transactions
+                                    .filter {
+                                        StoreRepository.isSellerSalesTxn(it) &&
+                                            (dateFrom.isBlank() || it.date >= dateFrom) &&
+                                            (dateTo.isBlank() || it.date <= dateTo)
+                                    }
+                                    .sumOf { it.debit - it.credit }
+                            )
+                        }
+                    } else {
+                        if (dateFrom.isBlank() && dateTo.isBlank()) acc.balance
+                        else round2(
+                            acc.transactions
+                                .filter { (dateFrom.isBlank() || it.date >= dateFrom) && (dateTo.isBlank() || it.date <= dateTo) }
+                                .sumOf { it.debit - it.credit }
                         )
                     }
-                    Text(
-                        text = if (folderFilteringEnabled && selectedFolder != null) selectedFolder.name else pageTitle,
-                        color = Color.White,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 18.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 56.dp)
-                    )
+                    acc to bal
                 }
+            val sorted = when (sortField) {
+                "balance" -> list.sortedBy { it.second }
+                "date" -> list.sortedWith(compareBy({ it.first.transactions.maxOfOrNull { t -> t.date }.orEmpty() }, { it.first.id }))
+                else -> list.sortedBy { it.first.name }
+            }
+            if (sortAsc) sorted else sorted.reversed()
+        }
+        val sumForYou = round2(effectiveAccounts.sumOf { if (it.second > 0) it.second else 0.0 })
+        val sumOnYou = round2(effectiveAccounts.sumOf { if (it.second < 0) -it.second else 0.0 })
+        val remaining = round2(sumForYou - sumOnYou)
+        val headerTitle = if (folderFilteringEnabled && selectedFolder != null) selectedFolder.name else pageTitle
 
-                if (showAccountList) {
-                    // ===== Accounts List (Direct default view, or filtered by selectedFolder when folder mode is enabled) =====
-                    val folderAccounts = if (folderFilteringEnabled && selectedFolder != null) {
-                        accounts.filter { it.folderId == selectedFolder.id }
-                    } else {
-                        accounts
-                    }
-                    val effectiveAccounts = remember(folderAccounts, dateFrom, dateTo, sortMode, kind) {
-                        val list = folderAccounts.map { acc ->
-                            val bal = if (kind == "customer") {
-                                if (dateFrom.isBlank() && dateTo.isBlank()) {
-                                    StoreRepository.sellerControlBalance(acc, "sales")
-                                } else {
-                                    round2(
-                                        acc.transactions
-                                            .filter {
-                                                StoreRepository.isSellerSalesTxn(it) &&
-                                                    (dateFrom.isBlank() || it.date >= dateFrom) &&
-                                                    (dateTo.isBlank() || it.date <= dateTo)
-                                            }
-                                            .sumOf { it.debit - it.credit }
-                                    )
-                                }
-                            } else {
-                                if (dateFrom.isBlank() && dateTo.isBlank()) acc.balance
-                                else acc.transactions
-                                    .filter { (dateFrom.isBlank() || it.date >= dateFrom) && (dateTo.isBlank() || it.date <= dateTo) }
-                                    .sumOf { it.debit - it.credit }
-                            }
-                            acc to bal
-                        }
-                        when (sortMode) {
-                            "balanceHigh" -> list.sortedByDescending { it.second }
-                            "balanceLow" -> list.sortedBy { it.second }
-                            else -> list.sortedBy { it.first.name }
-                        }
-                    }
-
-                    val sumForYou = round2(effectiveAccounts.sumOf { if (it.second > 0) it.second else 0.0 })
-                    val sumOnYou = round2(effectiveAccounts.sumOf { if (it.second < 0) -it.second else 0.0 })
-                    val remaining = round2(sumForYou - sumOnYou)
-
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+        // LEVEL 1 (Folders) & LEVEL 2 (Main Accounts List matching reference screenshot)
+        Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header: Title on start (right in RTL), Search / Print / Filter icons on end (left in RTL)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 4.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(themeHeaderBrush())
+                            .statusBarsPadding()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Currency selector gold-bordered card
-                        item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text("العملة", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    CompactDropdownBox(
-                                        selectedLabel = cur.displayLabel(),
-                                        items = currencies.mapIndexed { i, c -> i to c.displayLabel() },
-                                        onSelect = { curIdx = it.first },
-                                        borderColor = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                            }
+                        IconButton(
+                            onClick = {
+                                if (folderFilteringEnabled && selectedFolder != null) selectedFolderId = null else onBack()
+                            },
+                            modifier = Modifier.testTag("accounts_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع",
+                                tint = Color.White
+                            )
                         }
-
-                        // 3 compact pill summary cards (color-coded amounts only)
-                        item {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                FolderPillTotal(fmtAmt(sumForYou), CashboxGreenText, Modifier.weight(1f))
-                                FolderPillTotal(fmtAmt(sumOnYou), CashboxRedText, Modifier.weight(1f))
-                                FolderPillTotal(
-                                    fmtAmt(abs(remaining)),
-                                    if (remaining >= 0) CashboxGreenText else CashboxRedText,
-                                    Modifier.weight(1f)
+                        Text(
+                            text = headerTitle,
+                            color = Color.White,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 18.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 4.dp)
+                        )
+                        if (showAccountList) {
+                            IconButton(
+                                onClick = {
+                                    showSearchBar = !showSearchBar
+                                    if (!showSearchBar) searchQuery = ""
+                                },
+                                modifier = Modifier.testTag("accounts_search_button")
+                            ) {
+                                Icon(
+                                    imageVector = if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
+                                    contentDescription = "بحث في الحسابات",
+                                    tint = Color.White
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    val dateLbl = when {
+                                        dateFrom.isNotBlank() && dateTo.isNotBlank() -> "${formatDmySlash(dateFrom)} إلى ${formatDmySlash(dateTo)}"
+                                        dateFrom.isNotBlank() -> "من ${formatDmySlash(dateFrom)}"
+                                        dateTo.isNotBlank() -> "إلى ${formatDmySlash(dateTo)}"
+                                        else -> "الكل"
+                                    }
+                                    val html = PrintHtmlTemplates.buildAccountsSummaryHtml(
+                                        store = store,
+                                        title = headerTitle,
+                                        rows = effectiveAccounts,
+                                        currencyName = cur.name,
+                                        currencyRate = curRate,
+                                        dateLabel = dateLbl
+                                    )
+                                    AndroidActions.printHtml(context, headerTitle, html, store.settings)
+                                },
+                                modifier = Modifier.testTag("accounts_print_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Print,
+                                    contentDescription = "طباعة قائمة الحسابات",
+                                    tint = Color.White
+                                )
+                            }
+                            IconButton(
+                                onClick = { showFilterPanel = !showFilterPanel },
+                                modifier = Modifier.testTag("accounts_filter_toggle_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.FilterAlt,
+                                    contentDescription = "إظهار أو إخفاء الفلاتر",
+                                    tint = if (showFilterPanel) GoldAccent else Color.White
                                 )
                             }
                         }
+                    }
+                }
 
-                        // Sort card + إعادة الترتيب button
-                        item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                if (showAccountList) {
+                    if (showSearchBar) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it.toEnglishDigits() },
+                            placeholder = { Text("ابحث باسم الحساب أو رقم الهاتف...") },
+                            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                            trailingIcon = {
+                                if (searchQuery.isNotBlank()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "مسح البحث")
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(10.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surface,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp)
+                                .testTag("accounts_search_input")
+                        )
+                    }
+
+                    if (showFilterPanel) {
+                        // Compact Filter Card matching Screenshot 1
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                            shadowElevation = 2.dp
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                // Row 1: Period radio buttons + funnel reset icon
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    AccountAmberRadioOption("يومي", periodMode == "day", { applyPeriodRange("day") })
+                                    AccountAmberRadioOption("شهري", periodMode == "month", { applyPeriodRange("month") })
+                                    AccountAmberRadioOption("الكل", periodMode == "all", { applyPeriodRange("all") })
+                                    AccountAmberRadioOption("سنوي", periodMode == "year", { applyPeriodRange("year") })
+                                    IconButton(
+                                        onClick = {
+                                            applyPeriodRange("all")
+                                            sortField = "date"
+                                            sortAsc = false
+                                            filterByCurrency = false
+                                            searchQuery = ""
+                                        },
+                                        modifier = Modifier.testTag("accounts_reset_filters_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.FilterAlt,
+                                            contentDescription = "إعادة ضبط الفلاتر",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+
+                                // Row 2: Sort dropdown + Ascending/Descending toggle pill
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text("ترتيب حسب", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    val sorts = listOf("name" to "الاسم", "balanceHigh" to "الأعلى رصيداً", "balanceLow" to "الأقل رصيداً")
+                                    val sorts = listOf(
+                                        "date" to "ترتيب حسب التاريخ",
+                                        "name" to "ترتيب حسب الاسم",
+                                        "balance" to "ترتيب حسب الرصيد"
+                                    )
                                     CompactDropdownBox(
-                                        selectedLabel = sorts.find { it.first == sortMode }?.second ?: "الاسم",
+                                        selectedLabel = sorts.find { it.first == sortField }?.second ?: "ترتيب حسب التاريخ",
                                         items = sorts,
-                                        onSelect = { sortMode = it.first },
-                                        borderColor = MaterialTheme.colorScheme.outline,
-                                        modifier = Modifier.weight(1f)
+                                        onSelect = { sortField = it.first },
+                                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        modifier = Modifier.weight(1.1f)
                                     )
                                     Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(horizontal = 2.dp)
+                                        ) {
+                                            AccountAmberRadioOption("تصاعدي", sortAsc, { sortAsc = true })
+                                            AccountAmberRadioOption("تنازلي", !sortAsc, { sortAsc = false })
+                                        }
+                                    }
+                                }
+
+                                // Row 3: Currency outlined dropdown + "حسب العملة" checkbox
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AccountCurrencyOutlinedDropdown(
+                                        label = "العملة",
+                                        selectedLabel = cur.displayLabel(),
+                                        items = currencies.mapIndexed { i, c -> i to c.displayLabel() },
+                                        onSelect = { curIdx = it.first },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Row(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
-                                            .clickable { sortMode = "name" },
-                                        shape = RoundedCornerShape(9.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
+                                            .clickable { filterByCurrency = !filterByCurrency }
+                                            .padding(horizontal = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                                            Text("إعادة الترتيب", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                                        }
+                                        Checkbox(
+                                            checked = filterByCurrency,
+                                            onCheckedChange = { filterByCurrency = it },
+                                            colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "حسب العملة",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        // Date range filter card
-                        item {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 7.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text("فلترة التواريخ", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                                    CompactDateField(dateFrom, "سنة/شهر/يوم", { dateFrom = it }, Modifier.weight(1f))
-                                    Text("إلى", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    CompactDateField(dateTo, "سنة/شهر/يوم", { dateTo = it }, Modifier.weight(1f))
-                                }
-                            }
-                        }
+                        // Date Range Pill Bar matching Screenshot 1
+                        AccountDateRangePillBar(
+                            dateFrom = dateFrom,
+                            dateTo = dateTo,
+                            onDateFromChange = { dateFrom = it },
+                            onDateToChange = { dateTo = it },
+                            onPrevPeriod = { shiftPeriodRange(-1) },
+                            onNextPeriod = { shiftPeriodRange(1) },
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        )
+                    }
 
-                        // Account Rows matching screenshot 7c038df1
+                    // Accounts Card List
+                    LazyColumn(
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 90.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         if (effectiveAccounts.isEmpty()) {
                             item {
                                 EmptyPlaceholder(
                                     "👥",
-                                    if (folderFilteringEnabled && selectedFolder != null) "لا توجد حسابات في هذا المجلد" else "لا توجد حسابات بعد",
+                                    if (searchQuery.isNotBlank()) "لا توجد حسابات مطابقة للبحث"
+                                    else if (folderFilteringEnabled && selectedFolder != null) "لا توجد حسابات في هذا المكان"
+                                    else "لا توجد حسابات بعد",
                                     "اضغط زر ＋ لإضافة حساب جديد"
                                 )
                             }
                         } else {
                             items(effectiveAccounts, key = { it.first.id }) { (acc, displayBal) ->
+                                val isBalPositive = displayBal > 0.0
+                                val txnCount = acc.transactions.size
+                                val shortCode = acc.id.toString().takeLast(3)
+
                                 Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -473,54 +723,161 @@ fun AccountsScreen(
                                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                                 lpAccount = acc
                                             }
-                                        ),
-                                    shape = RoundedCornerShape(16.dp),
+                                        )
+                                        .testTag("account_card_${acc.id}"),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                                     shadowElevation = 2.dp
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(MaterialTheme.colorScheme.primary),
-                                            contentAlignment = Alignment.Center
+                                        // Right side in RTL: Circular blue-ringed phone call button
+                                        IconButton(
+                                            onClick = { AndroidActions.dialPhone(context, acc.phone) },
+                                            modifier = Modifier.testTag("account_call_${acc.id}")
                                         ) {
-                                            Text(
-                                                text = acc.name.trim().take(1).ifBlank { "؟" },
-                                                color = Color.White,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 18.sp
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .border(1.8.dp, MaterialTheme.colorScheme.primary, CircleShape)
+                                                    .padding(3.dp)
+                                                    .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Phone,
+                                                    contentDescription = "اتصال بـ ${acc.name}",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
+
+                                        // Main content column: Name/Limit + Balance + Action Row
                                         Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = acc.name,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 16.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = acc.phone.ifBlank { "بدون هاتف" },
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            val balColor = if (displayBal >= 0.0) CashboxGreenText else CashboxRedText
-                                            Text(
-                                                text = fmtAmt(abs(displayBal)),
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 15.sp,
-                                                color = balColor
-                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.Top,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(
+                                                        text = acc.name,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 15.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = "سقف المديونية: ${StoreRepository.fmt(acc.creditLimit)}" +
+                                                            if (acc.phone.isNotBlank()) "  •  ${acc.phone}" else "",
+                                                        fontSize = 11.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(
+                                                    text = fmtNum(abs(displayBal)),
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    fontSize = 16.sp,
+                                                    color = when {
+                                                        isBalPositive -> CashboxGreenText
+                                                        displayBal < 0.0 -> CashboxRedText
+                                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    maxLines = 1
+                                                )
+                                            }
+
+                                            // Bottom action icons row (RTL end/left: red code, count badge, +, message, edit)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.End
+                                            ) {
+                                                Text(
+                                                    text = shortCode,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = CashboxRedText
+                                                )
+                                                Spacer(Modifier.width(6.dp))
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(MaterialTheme.colorScheme.primary.darken(0.88f))
+                                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Text(
+                                                        text = "$txnCount",
+                                                        color = Color.White,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
+                                                Spacer(Modifier.width(4.dp))
+                                                IconButton(
+                                                    onClick = {
+                                                        selectedAccountId = acc.id
+                                                        when (kind) {
+                                                            "rentOwner" -> showRentDistribute = true
+                                                            "customer" -> Unit
+                                                            else -> addTxnMode = "debit"
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("account_quick_add_${acc.id}")
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Add,
+                                                            contentDescription = "إضافة معاملة",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(18.dp)
+                                                        )
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        val statusTxt = if (displayBal > 0.0) "لكم" else if (displayBal < 0.0) "عليكم" else "متزن"
+                                                        val msg = "مرحباً ${acc.name}\nالرصيد الحالي ($statusTxt): ${fmtAmt(abs(displayBal))}"
+                                                        AndroidActions.openWhatsApp(context, acc.phone, msg)
+                                                    },
+                                                    modifier = Modifier.testTag("account_msg_${acc.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Chat,
+                                                        contentDescription = "إرسال رسالة رصيد",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = { editingAccount = acc },
+                                                    modifier = Modifier.testTag("account_edit_${acc.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.EditNote,
+                                                        contentDescription = "تعديل الحساب",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -544,16 +901,14 @@ fun AccountsScreen(
                             SummaryStatCard("", StoreRepository.fmt(totalCredit), RedDanger, Modifier.weight(1f))
                             SummaryStatCard("", StoreRepository.fmt(abs(totalBalance)), if (totalBalance >= 0) GreenSuccess else RedDanger, Modifier.weight(1f))
                         }
-                        val orderedFolders = remember(folders, accounts) {
-                            val activeFolderIds = accounts.map { it.folderId }.toSet()
-                            val list = folders.filter { it.id in activeFolderIds || isMainFolderName(it.name) }
-                            list.filterNot { isMainFolderName(it.name) } + list.filter { isMainFolderName(it.name) }
+                        val orderedFolders = remember(folders) {
+                            folders.filterNot { isMainFolderName(it.name) } + folders.filter { isMainFolderName(it.name) }
                         }
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(2),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
-                            contentPadding = PaddingValues(bottom = 84.dp)
+                            contentPadding = PaddingValues(bottom = 120.dp)
                         ) {
                             items(orderedFolders, key = { it.id }) { folder ->
                                 val cnt = accounts.count { it.folderId == folder.id }
@@ -586,7 +941,7 @@ fun AccountsScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.MoreVert,
-                                                contentDescription = "خيارات مجلد ${folder.name}",
+                                                contentDescription = "خيارات مكان ${folder.name}",
                                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(20.dp)
                                             )
@@ -627,47 +982,62 @@ fun AccountsScreen(
                         }
                     }
                 }
+
+                // Sticky Bottom Summary Bar matching Screenshot 1
+                AccountBottomSummaryBar(
+                    sumOnYouText = fmtNum(sumOnYou),
+                    sumForYouText = fmtNum(sumForYou),
+                    balanceText = fmtNum(abs(remaining)),
+                    isBalanceForYou = remaining >= 0.0,
+                    balanceSuffix = curShort,
+                    trailingIcon = Icons.Default.AddCircleOutline,
+                    trailingDesc = if (folderFilteringEnabled && selectedFolder == null) "إضافة مكان جديد" else "إضافة حساب جديد",
+                    onMenuClick = { showBottomMenu = true },
+                    onTrailingClick = {
+                        if (folderFilteringEnabled && selectedFolder == null) showAddFolder = true
+                        else showAddAccount = true
+                    }
+                )
             }
 
-            // Separate FABs: when folder filtering is active on Level 1, add a folder; otherwise add an account directly
+            // Circular Golden-Amber FAB floating above the bottom bar
+            AccountAmberFab(
+                onClick = {
+                    if (folderFilteringEnabled && selectedFolder == null) showAddFolder = true
+                    else showAddAccount = true
+                },
+                contentDescription = if (folderFilteringEnabled && selectedFolder == null) "إضافة مكان جديد" else "إضافة حساب جديد",
+                testTag = if (folderFilteringEnabled && selectedFolder == null) "add_folder_fab" else "add_account_fab",
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 16.dp, bottom = 68.dp)
+                    .navigationBarsPadding()
+            )
+        }
+    }
+
+    if (showBottomMenu) {
+        val menuItems = buildList {
             if (folderFilteringEnabled && selectedFolder == null) {
-                FloatingActionButton(
-                    onClick = { showAddFolder = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(18.dp)
-                        .navigationBarsPadding()
-                        .testTag("add_folder_fab"),
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.CreateNewFolder,
-                        contentDescription = "إضافة مجلد جديد",
-                        modifier = Modifier.size(26.dp)
-                    )
-                }
+                add(LpSheetItem("📁", "إضافة مكان جديد") { showAddFolder = true })
             } else {
-                FloatingActionButton(
-                    onClick = { showAddAccount = true },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(18.dp)
-                        .navigationBarsPadding()
-                        .testTag("add_account_fab"),
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = Color.White,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(
-                        Icons.Default.Add,
-                        contentDescription = "إضافة حساب جديد",
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
+                add(LpSheetItem("➕", "إضافة حساب جديد") { showAddAccount = true })
+                add(LpSheetItem("🔍", if (showSearchBar) "إخفاء البحث" else "بحث في الحسابات") { showSearchBar = !showSearchBar })
+                add(LpSheetItem("🎛️", if (showFilterPanel) "إخفاء الفلاتر" else "إظهار الفلاتر") { showFilterPanel = !showFilterPanel })
+                add(LpSheetItem("🔄", "إعادة ضبط الفلاتر") {
+                    applyPeriodRange("all")
+                    sortField = "date"
+                    sortAsc = false
+                    filterByCurrency = false
+                    searchQuery = ""
+                })
             }
         }
+        LongPressSheetDialog(
+            title = pageTitle,
+            items = menuItems,
+            onDismiss = { showBottomMenu = false }
+        )
     }
 
     // ===== Long-Press / Menu Options for Folder =====
@@ -675,26 +1045,35 @@ fun AccountsScreen(
         LongPressSheetDialog(
             title = folder.name,
             items = listOf(
-                LpSheetItem("✏️", "تعديل اسم المجلد") { renameFolderTarget = folder },
-                LpSheetItem("🗑️", "حذف المجلد", danger = true) { deleteFolderConfirm = folder }
+                LpSheetItem("✏️", "تعديل اسم المكان") { renameFolderTarget = folder },
+                LpSheetItem("🗑️", "حذف المكان", danger = true) { deleteFolderConfirm = folder }
             ),
             onDismiss = { lpFolder = null }
         )
     }
 
     deleteFolderConfirm?.let { folder ->
+        val accCount = accounts.count { it.folderId == folder.id }
+        val other = folders.firstOrNull { it.id != folder.id }
         AlertDialog(
             onDismissRequest = { deleteFolderConfirm = null },
-            title = { Text("تأكيد حذف المجلد") },
-            text = { Text("هل تريد حذف المجلد \"${folder.name}\"؟") },
+            title = { Text("تأكيد حذف المكان") },
+            text = {
+                Text(
+                    if (accCount > 0 && other != null)
+                        "هل تريد حذف المكان \"${folder.name}\"؟ يحتوي المكان على $accCount حسابات وسيتم نقلها تلقائياً إلى مكان \"${other.name}\"."
+                    else
+                        "هل تريد حذف المكان \"${folder.name}\"؟"
+                )
+            },
             confirmButton = {
                 Button(
                     onClick = {
-                        val err = StoreRepository.deleteFolder(kind, folder.id)
+                        val err = StoreRepository.deleteFolder(kind, folder.id, other?.id)
                         if (err != null) StoreRepository.showToast(err)
                         else {
                             if (selectedFolderId == folder.id) selectedFolderId = null
-                            StoreRepository.showToast("تم حذف المجلد")
+                            StoreRepository.showToast("تم حذف المكان")
                         }
                         deleteFolderConfirm = null
                     },
@@ -709,17 +1088,17 @@ fun AccountsScreen(
         var name by remember(folder.id) { mutableStateOf(folder.name) }
         AlertDialog(
             onDismissRequest = { renameFolderTarget = null },
-            title = { Text("تعديل اسم المجلد") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it.toEnglishDigits() }, label = { Text("اسم المجلد") }, singleLine = true) },
+            title = { Text("تعديل اسم المكان") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it.toEnglishDigits() }, label = { Text("اسم المكان") }, singleLine = true) },
             confirmButton = {
                 Button(onClick = {
                     if (name.isBlank()) {
-                        StoreRepository.showToast("يرجى إدخال اسم المجلد أولاً")
+                        StoreRepository.showToast("يرجى إدخال اسم المكان أولاً")
                         return@Button
                     }
                     StoreRepository.renameFolder(kind, folder.id, name)
                     renameFolderTarget = null
-                    StoreRepository.showToast("تم تعديل اسم المجلد")
+                    StoreRepository.showToast("تم تعديل اسم المكان")
                 }) { Text("حفظ") }
             },
             dismissButton = { TextButton(onClick = { renameFolderTarget = null }) { Text("إلغاء") } }
@@ -738,7 +1117,9 @@ fun AccountsScreen(
                     transactions = acc.transactions,
                     currencyName = defaultCurName,
                     currencyRate = currencies.find { it.name == defaultCurName }?.rate?.takeIf { it > 0 } ?: 1.0,
-                    title = "كشف حساب"
+                    title = "كشف حساب",
+                    isSupplierAccount = (kind == "supplier"),
+                    accountKind = kind
                 )
                 AndroidActions.printHtml(context, "كشف حساب ${acc.name}", html, store.settings)
             })
@@ -749,13 +1130,15 @@ fun AccountsScreen(
                     transactions = acc.transactions,
                     currencyName = defaultCurName,
                     currencyRate = currencies.find { it.name == defaultCurName }?.rate?.takeIf { it > 0 } ?: 1.0,
-                    title = "مصادقة حساب"
+                    title = "مصادقة حساب",
+                    isSupplierAccount = (kind == "supplier"),
+                    accountKind = kind
                 )
                 AndroidActions.printHtml(context, "مصادقة حساب ${acc.name}", html, store.settings)
             })
             if (kind != "customer" && folderFilteringEnabled) {
-                add(LpSheetItem("⎘", "نسخ الحساب إلى مجلد آخر") { folderPickRequest = "copy" to acc })
-                add(LpSheetItem("📁", "نقل الحساب إلى مجلد آخر") { folderPickRequest = "move" to acc })
+                add(LpSheetItem("⎘", "نسخ الحساب إلى مكان آخر") { folderPickRequest = "copy" to acc })
+                add(LpSheetItem("📁", "نقل الحساب إلى مكان آخر") { folderPickRequest = "move" to acc })
             }
         }
         LongPressSheetDialog(title = acc.name, items = sheetItems, onDismiss = { lpAccount = null })
@@ -764,15 +1147,17 @@ fun AccountsScreen(
     folderPickRequest?.let { (mode, acc) ->
         val others = folders.filter { it.id != acc.folderId }
         if (others.isEmpty()) {
-            StoreRepository.showToast("لا توجد مجلدات أخرى")
+            StoreRepository.showToast("لا توجد أماكن أخرى")
             folderPickRequest = null
         } else {
             LongPressSheetDialog(
-                title = if (mode == "copy") "نسخ الحساب إلى مجلد" else "نقل الحساب إلى مجلد",
+                title = if (mode == "copy") "نسخ الحساب إلى مكان" else "نقل الحساب إلى مكان",
                 items = others.map { f ->
                     LpSheetItem("📁", f.name) {
-                        StoreRepository.moveOrCopyAccountToFolder(kind, acc.id, f.id, isCopy = mode == "copy")
-                        StoreRepository.showToast(if (mode == "move") "تم نقل الحساب" else "تم نسخ الحساب")
+                        val ok = StoreRepository.moveOrCopyAccountToFolder(kind, acc.id, f.id, isCopy = mode == "copy")
+                        if (ok) {
+                            StoreRepository.showToast(if (mode == "move") "تم نقل الحساب" else "تم نسخ الحساب")
+                        }
                     }
                 },
                 onDismiss = { folderPickRequest = null }
@@ -805,27 +1190,20 @@ fun AccountsScreen(
         var name by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAddFolder = false },
-            title = { Text("إضافة مجلد جديد") },
-            text = { OutlinedTextField(value = name, onValueChange = { name = it.toEnglishDigits() }, label = { Text("اسم المجلد") }, singleLine = true) },
+            title = { Text("إضافة مكان جديد") },
+            text = { OutlinedTextField(value = name, onValueChange = { name = it.toEnglishDigits() }, label = { Text("اسم المكان") }, singleLine = true) },
             confirmButton = {
                 Button(onClick = {
                     val cleanName = name.trim()
                     if (cleanName.isBlank()) {
-                        StoreRepository.showToast("يرجى إدخال اسم المجلد أولاً")
+                        StoreRepository.showToast("يرجى إدخال اسم المكان أولاً")
                         return@Button
                     }
-                    StoreRepository.update { st ->
-                        val targetList = StoreRepository.folderList(st, kind)
-                        val newFolder = Folder("f-${System.currentTimeMillis()}", cleanName)
-                        val mainIdx = targetList.indexOfFirst { isMainFolderName(it.name) }
-                        if (mainIdx >= 0 && !isMainFolderName(cleanName)) {
-                            targetList.add(mainIdx, newFolder)
-                        } else {
-                            targetList.add(newFolder)
-                        }
+                    val created = StoreRepository.addFolder(kind, cleanName)
+                    if (created != null) {
+                        showAddFolder = false
+                        StoreRepository.showToast("تمت إضافة المكان: $cleanName")
                     }
-                    showAddFolder = false
-                    StoreRepository.showToast("تمت إضافة المجلد")
                 }) { Text("حفظ") }
             },
             dismissButton = { TextButton(onClick = { showAddFolder = false }) { Text("إلغاء") } }
@@ -927,7 +1305,7 @@ fun AccountsScreen(
                     )
                     if (folderError) {
                         Text(
-                            text = "يجب اختيار المجلد أولاً قبل إضافة الحساب.",
+                            text = "يجب اختيار المكان أولاً قبل إضافة الحساب.",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
@@ -946,7 +1324,7 @@ fun AccountsScreen(
                         }
                         if (chosenFolderId.isBlank() || orderedDialogFolders.none { it.id == chosenFolderId }) {
                             folderError = true
-                            StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+                            StoreRepository.showToast("يجب اختيار المكان أولاً قبل إضافة الحساب")
                             return@Button
                         }
                         if (editing != null) {
@@ -1167,8 +1545,8 @@ fun FolderSelectorField(
             onValueChange = {},
             readOnly = true,
             isError = isError,
-            label = { Text("اختر المجلد *") },
-            placeholder = { Text("اختر مجلد...") },
+            label = { Text("اختر المكان *") },
+            placeholder = { Text("اختر مكان...") },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Folder,

@@ -16,6 +16,7 @@ object PrintHtmlBusinessTemplates {
     private fun dmy(s: String) = PrintHtmlTemplates.dateValSlash(s)
     private fun qty(v: Double) = PrintHtmlTemplates.fmtQty(v)
     private fun money(store: YafaceStore, v: Double) = PrintHtmlTemplates.fmtMoney(store, v)
+    private fun money3(store: YafaceStore, v: Double) = PrintHtmlTemplates.fmtMoney3(store, v)
 
     /**
      * Print for a single day's expense invoices modal (كشف مصروفات: <day>).
@@ -41,13 +42,13 @@ object PrintHtmlBusinessTemplates {
         val breakdownHtml = if (breakdown.effectiveQty > 0.0) {
             val itemLines = breakdown.items.joinToString("") { row ->
                 val ratioTxt = if (row.unitsPerPiece != 1.0) " (كل ${qty(row.unitsPerPiece)} = 1)" else ""
-                """<tr><td style="text-align:right">${esc(row.itemName)}$ratioTxt</td><td>${qty(row.physicalQty)}</td><td>${qty(row.effectiveQty)}</td><td class="amt">${esc(money(store, row.expensePerPhysicalUnit))}</td><td class="amt">${esc(money(store, row.totalExpenseShare))}</td></tr>"""
+                """<tr><td style="text-align:right">${esc(row.itemName)}$ratioTxt</td><td>${qty(row.physicalQty)}</td><td>${qty(row.effectiveQty)}</td><td class="amt">${esc(money3(store, row.expensePerPhysicalUnit))}</td><td class="amt">${esc(money(store, row.totalExpenseShare))}</td></tr>"""
             }
             """
 <div class="summary" style="margin-top:10px">
 <span>الحبات الفعلية: ${qty(breakdown.physicalQty)}</span>
 <span>الحبات المحتسبة في الخرج: ${qty(breakdown.effectiveQty)}</span>
-<span>خرج الحبة المحتسبة (1): ${esc(money(store, breakdown.expensePerEffectiveUnit))}</span>
+<span>خرج الحبة المحتسبة (1): ${esc(money3(store, breakdown.expensePerEffectiveUnit))}</span>
 </div>
 <table class="print-table exp-t" style="margin-top:6px">
 <thead><tr><th>الصنف</th><th>الكمية الفعلية</th><th>المحتسبة في الخرج</th><th>خرج الحبة</th><th>إجمالي الخرج</th></tr></thead>
@@ -195,7 +196,12 @@ $breakdownHtml
                 valAmt < 0.0 -> "عليكم: "
                 else -> ""
             }
-            """<div class="ctl-card"><div class="ctl-lbl">${esc(lbl)}</div><div class="ctl-val">${esc(sign + money(store, abs(valAmt)))}</div></div>"""
+            val valClass = when {
+                valAmt > 0.0 -> "green"
+                valAmt < 0.0 -> "red"
+                else -> ""
+            }
+            """<div class="ctl-card"><div class="ctl-lbl">${esc(lbl)}</div><div class="ctl-val $valClass">${esc(sign + money(store, abs(valAmt)))}</div></div>"""
         }
         val body = """<div class="ctl-grid">$cards</div>"""
         val css = """
@@ -203,6 +209,8 @@ $breakdownHtml
 .ctl-card{border:2px solid #d9c99b;border-radius:14px;padding:14px 10px;text-align:center;background:#faf7f0}
 .ctl-lbl{font-size:12px;color:#5a3b1c;font-weight:700;margin-bottom:6px}
 .ctl-val{font-size:16px;font-weight:900;color:#2b1505}
+.ctl-val.green{color:#2e7d32!important}
+.ctl-val.red{color:#c0392b!important}
 """.trimIndent()
         return PrintHtmlTemplates.yafacePrintShell("${customer.name} — المتحكم", body, store.settings, css)
     }
@@ -252,6 +260,11 @@ $breakdownHtml
                 """<tr><td>${esc(dmy(d.date))}</td><td>${qty(d.qty)}</td><td>${esc(money(store, d.buy))}</td><td>${esc(money(store, d.exp))}</td><td>${esc(money(store, d.buy + d.exp))}</td></tr>"""
             }
         }
+        val diffCls = when {
+            r.diff > 0.0 -> "amt-green"
+            r.diff < 0.0 -> "amt-red"
+            else -> ""
+        }
         val body = """
 <div class="meta-line"><strong>${esc(group.name)}</strong> — ${esc(range)}</div>
 <table class="print-table">
@@ -264,7 +277,7 @@ $breakdownHtml
 <table class="print-table trf-kv">
 <tbody>
 <tr><td class="lbl">سعر السعودي القديم</td><td>${qty(r.transfer.oldPrice)}</td><td class="lbl">سعر شراء السعودي جديد</td><td>${qty(r.transfer.newPrice)}</td></tr>
-<tr><td class="lbl">خرج إيجار رداع جديد</td><td>${qty(r.transfer.rentRada)}</td><td class="lbl">خرج القهوه جديد</td><td>${qty(r.transfer.rentShip)}</td></tr>
+<tr><td class="lbl">رداع ← القهوه</td><td>${qty(r.transfer.rentRada)}</td><td class="lbl">القهوه ← مكان بيع</td><td>${qty(r.transfer.rentShip)}</td></tr>
 <tr><td class="lbl">بيع الأسبوع المفصل</td><td colspan="3"><strong>${esc(money(store, r.transfer.weeklySale))}</strong></td></tr>
 </tbody>
 </table>
@@ -275,9 +288,9 @@ $breakdownHtml
 <tr><td class="lbl">مبلغ الشراء القديم</td><td><strong>${esc(money(store, r.oldTotal))}</strong></td></tr>
 <tr><td class="lbl">معامل الصرف</td><td><strong>${qty(r.exchange)}</strong></td></tr>
 <tr><td class="lbl">إجمالي الشراء الجديد</td><td><strong>${esc(money(store, r.newTotal))}</strong></td></tr>
-<tr><td class="lbl">إجمالي المصروفات (الشراء الجديد + الرداع + القهوه)</td><td><strong>${esc(money(store, r.totalExpenses))}</strong></td></tr>
-<tr><td class="lbl">الفارق (البيع الأسبوعي − المصروفات)</td><td><strong>${esc(money(store, r.diff))}</strong></td></tr>
-<tr><td class="lbl">النتيجة</td><td><strong>${esc(r.label)}</strong></td></tr>
+<tr><td class="lbl">إجمالي المصروفات (الشراء الجديد + القهوه + مكان البيع)</td><td><strong>${esc(money(store, r.totalExpenses))}</strong></td></tr>
+<tr><td class="lbl">الفارق (البيع الأسبوعي − المصروفات)</td><td class="$diffCls"><strong>${esc(money(store, r.diff))}</strong></td></tr>
+<tr><td class="lbl">النتيجة</td><td class="$diffCls"><strong>${esc(r.label)}</strong></td></tr>
 </tbody>
 </table>
 """.trimIndent()
@@ -309,15 +322,35 @@ $breakdownHtml
             """<tr><td colspan="7">لا توجد بيانات</td></tr>"""
         } else {
             pairs.joinToString("") { (g, r) ->
-                """<tr><td>${esc(dmy(g.start))}</td><td>${esc(dmy(g.end))}</td><td>${qty(r.qty)}</td><td>${esc(money(store, r.totalExpenses))}</td><td>${esc(money(store, r.weeklySale))}</td><td>${esc(r.label)} ${esc(money(store, abs(r.diff)))}</td><td>${esc(money(store, r.gap))}</td></tr>"""
+                val dCls = when {
+                    r.diff > 0.0 -> "amt-green"
+                    r.diff < 0.0 -> "amt-red"
+                    else -> ""
+                }
+                val gapCls = when {
+                    r.gap > 0.0 -> "amt-green"
+                    r.gap < 0.0 -> "amt-red"
+                    else -> ""
+                }
+                """<tr><td>${esc(dmy(g.start))}</td><td>${esc(dmy(g.end))}</td><td>${qty(r.qty)}</td><td>${esc(money(store, r.totalExpenses))}</td><td>${esc(money(store, r.weeklySale))}</td><td class="$dCls" style="font-weight:800">${esc(r.label)} ${esc(money(store, abs(r.diff)))}</td><td class="$gapCls" style="font-weight:800">${esc(money(store, r.gap))}</td></tr>"""
             }
+        }
+        val totDiffCls = when {
+            totDiff > 0.0 -> "amt-green"
+            totDiff < 0.0 -> "amt-red"
+            else -> ""
+        }
+        val totGapCls = when {
+            totGap > 0.0 -> "amt-green"
+            totGap < 0.0 -> "amt-red"
+            else -> ""
         }
 
         val body = """
 <table class="print-table ann-t">
 <thead><tr><th>من</th><th>إلى</th><th>عدد الحبة</th><th>الشراء الجديد</th><th>البيع الجديد</th><th>ربح/خسارة</th><th>الفارق</th></tr></thead>
 <tbody>$rowsHtml</tbody>
-<tfoot><tr><th colspan="2">الجملة</th><th>${qty(totQty)}</th><th>${esc(money(store, totBuy))}</th><th>${esc(money(store, totSale))}</th><th>${esc(money(store, totDiff))}</th><th>${esc(money(store, totGap))}</th></tr></tfoot>
+<tfoot><tr><th colspan="2">الجملة</th><th>${qty(totQty)}</th><th>${esc(money(store, totBuy))}</th><th>${esc(money(store, totSale))}</th><th class="$totDiffCls">${esc(money(store, totDiff))}</th><th class="$totGapCls">${esc(money(store, totGap))}</th></tr></tfoot>
 </table>
 """.trimIndent()
         val css = """
@@ -336,7 +369,9 @@ $breakdownHtml
         val amount: Double,
         val note: String,
         val pending: Boolean,
-        val balance: Double
+        val balance: Double,
+        val debit: Double = 0.0,
+        val credit: Double = 0.0
     )
 
     fun buildSellerControlPageHtml(
@@ -350,11 +385,17 @@ $breakdownHtml
     ): String {
         val owedByUs = sumC
         val owedToUs = sumD
-        val bal = abs(sumD - sumC)
+        val net = sumD - sumC
+        val bal = abs(net)
         val balLabel = when {
-            sumD - sumC > 0.0 -> "الرصيد لكم"
-            sumD - sumC < 0.0 -> "الرصيد عليكم"
+            net > 0.0 -> "الرصيد لكم"
+            net < 0.0 -> "الرصيد عليكم"
             else -> "لا يوجد رصيد"
+        }
+        val balCardClass = when {
+            net > 0.0 -> "green"
+            net < 0.0 -> "red"
+            else -> "blue"
         }
 
         val rowsHtml = if (rows.isEmpty()) {
@@ -362,8 +403,21 @@ $breakdownHtml
         } else {
             rows.joinToString("") { r ->
                 val style = if (r.pending) """ style="opacity:.6"""" else ""
+                val amtClass = when {
+                    r.debit > r.credit -> "green"
+                    r.credit > r.debit -> "red"
+                    r.type.contains("لكم") -> "green"
+                    r.type.contains("عليكم") -> "red"
+                    else -> ""
+                }
                 val balText = if (r.pending) "—" else money(store, r.balance)
-                """<tr$style><td><b>${esc(r.type)}</b><small style="display:block;color:#718096;font-size:10px;margin-top:3px">${esc(dmy(r.date))}</small></td><td>${esc(money(store, abs(r.amount)))}</td><td style="white-space:pre-line;text-align:right">${esc(r.note.ifBlank { "—" })}</td><td>${esc(balText)}</td></tr>"""
+                val balClass = when {
+                    r.pending -> ""
+                    r.balance > 0.0 -> "green"
+                    r.balance < 0.0 -> "red"
+                    else -> ""
+                }
+                """<tr$style><td class="$amtClass"><b>${esc(r.type)}</b><small style="display:block;color:#718096;font-size:10px;margin-top:3px">${esc(dmy(r.date))}</small></td><td class="$amtClass">${esc(money(store, abs(r.amount)))}</td><td style="white-space:pre-line;text-align:right">${esc(r.note.ifBlank { "—" })}</td><td class="bal $balClass">${esc(balText)}</td></tr>"""
             }
         }
 
@@ -371,7 +425,7 @@ $breakdownHtml
 <div class="ctl-cards">
 <div class="ctl-card"><div class="lbl">الإجمالي عليكم</div><div class="val red">${esc(money(store, owedByUs))}</div></div>
 <div class="ctl-card"><div class="lbl">الإجمالي لكم</div><div class="val green">${esc(money(store, owedToUs))}</div></div>
-<div class="ctl-card"><div class="lbl">$balLabel</div><div class="val blue">${esc(money(store, bal))}</div></div>
+<div class="ctl-card"><div class="lbl">$balLabel</div><div class="val $balCardClass">${esc(money(store, bal))}</div></div>
 </div>
 <table class="print-table">
 <thead><tr><th>النوع</th><th>المبلغ</th><th>البيان</th><th>الرصيد التراكمي</th></tr></thead>
@@ -383,9 +437,10 @@ $breakdownHtml
 .ctl-card{background:#fff;border:2px solid #334155;border-radius:14px;padding:10px;text-align:center}
 .ctl-card .lbl{font-size:12px;color:#475569}
 .ctl-card .val{font-size:16px;font-weight:800;direction:ltr;margin-top:3px}
-.ctl-card .red{color:#c0392b}
-.ctl-card .green{color:#2e7d32}
+.ctl-card .red,.print-table .red{color:#c0392b!important;font-weight:800}
+.ctl-card .green,.print-table .green{color:#2e7d32!important;font-weight:800}
 .ctl-card .blue{color:#1e3a8a}
+.print-table .bal{font-weight:800}
 """.trimIndent()
         return PrintHtmlTemplates.yafacePrintShell("${customer.name} — $titleLabel", body, store.settings, css)
     }

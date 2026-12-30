@@ -16,6 +16,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -45,6 +47,9 @@ import kotlin.math.abs
 
 private val CtlGreen = Color(0xFF2E7D32)
 private val CtlRed = Color(0xFFC0392B)
+private val InvTotalGreen = Color(0xFF16804A)
+private val InvCardFrameBorder = Color(0xFFD4C5A1)
+private val InvCardFrameBg = Color(0xFFFAF9F5)
 
 private val BRANCH_NAMES = mapOf(
     "inv" to "فرع الفواتير",
@@ -93,6 +98,35 @@ fun SellerBranchesScreen(
             kind = ctlKind,
             onBack = { activeCtl = null },
             onOpenRemit = onOpenRemit
+        )
+        return
+    }
+
+    // If user opened a seller day invoice, show it as a full-screen page instead of a dialog
+    val openInvGroup = activeGroup
+    val openInvRow = selectedInvoiceRow
+    if (activeBranch == "inv" && openInvGroup != null && openInvRow != null) {
+        SellerDayInvoiceFullScreen(
+            customer = liveCustomer,
+            group = openInvGroup,
+            row = openInvRow,
+            store = store,
+            money = money,
+            onBack = { selectedInvoiceRow = null },
+            onPrint = {
+                val html = PrintHtmlBusinessTemplates.buildSellerInvoicesHtml(
+                    store = store,
+                    customer = liveCustomer,
+                    group = openInvGroup,
+                    rows = listOf(openInvRow)
+                )
+                AndroidActions.printHtml(
+                    context,
+                    "${liveCustomer.name} — فاتورة ${formatDmySlash(openInvRow.date)}",
+                    html,
+                    store.settings
+                )
+            }
         )
         return
     }
@@ -350,55 +384,24 @@ fun SellerBranchesScreen(
                             }
                         } else {
                             rows.forEach { row ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { selectedInvoiceRow = row },
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = Color.White,
-                                    border = BorderStroke(1.2.dp, Color(0xFFE8E0D0)),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(14.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "${arabicDayNameFromDate(row.date)} ${formatDmySlash(row.date)}",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 14.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = activeGroup.name,
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Column(horizontalAlignment = Alignment.End) {
-                                            Text(
-                                                text = "إجمالي الشراى والخرج: ${money(row.buy + row.exp)}",
-                                                fontWeight = FontWeight.ExtraBold,
-                                                fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = "إجمالي شراى الشروات: ${money(row.buy)}",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            Text(
-                                                text = "إجمالي الخرج: ${money(row.exp)}",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                SellerInvoiceDayCard(
+                                    row = row,
+                                    onOpen = { selectedInvoiceRow = row },
+                                    onPrint = {
+                                        val html = PrintHtmlBusinessTemplates.buildSellerInvoicesHtml(
+                                            store = store,
+                                            customer = liveCustomer,
+                                            group = activeGroup,
+                                            rows = listOf(row)
+                                        )
+                                        AndroidActions.printHtml(
+                                            context,
+                                            "${liveCustomer.name} — فاتورة ${formatDmySlash(row.date)}",
+                                            html,
+                                            store.settings
+                                        )
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -507,90 +510,459 @@ fun SellerBranchesScreen(
         )
     }
 
-    selectedInvoiceRow?.let { row ->
-        val unitPrice = if (row.qty > 0.0) row.buy / row.qty else 0.0
-        AlertDialog(
-            onDismissRequest = { selectedInvoiceRow = null },
-            title = {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Text("فاتورة الشراء اليومية", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp)
-                    Spacer(modifier = Modifier.height(4.dp))
+}
+
+private data class SellerDayInvoiceDetailLine(
+    val name: String,
+    val qty: Double,
+    val unitPrice: Double,
+    val total: Double
+)
+
+@Composable
+private fun SellerInvoiceDayCard(
+    row: StoreRepository.SellerDayRow,
+    onOpen: () -> Unit,
+    onPrint: () -> Unit
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .testTag("seller_day_invoice_card_${row.date}"),
+        shape = RoundedCornerShape(16.dp),
+        color = InvCardFrameBg,
+        border = BorderStroke(1.2.dp, InvCardFrameBorder),
+        shadowElevation = 1.dp
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = Color.White
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Right column (start in RTL): Day name, full date, quantity/count below
+                Column(
+                    modifier = Modifier.weight(1.05f),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     Text(
-                        text = "الاسم: ${activeGroup?.name ?: ""} | التاريخ: ${formatDmySlash(row.date)}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = arabicDayNameFromDate(row.date),
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp,
+                        color = Color(0xFF111827),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = formatDmySlash(row.date),
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.5.sp,
+                        color = Color(0xFF1E293B),
+                        maxLines = 1
+                    )
+                    Text(
+                        text = StoreRepository.fmt(row.qty),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF64748B),
+                        maxLines = 1
                     )
                 }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, Color(0xFFDAD4C8)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Row(
-                                modifier = Modifier
-                                    .background(Color(0xFFF3EFE6))
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("اسم الشروة", fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1.5f))
-                                Text("العدد", fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
-                                Text("مبلغ الشراء", fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                                Text("الإجمالي", fontWeight = FontWeight.Bold, fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                            }
-                            HorizontalDivider(color = Color(0xFFE0D8C8))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text("تخازين", fontSize = 12.sp, modifier = Modifier.weight(1.5f))
-                                Text(StoreRepository.fmt(row.qty), fontSize = 12.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
-                                Text(money(unitPrice), fontSize = 12.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                                Text(money(row.buy), fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
 
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        modifier = Modifier.fillMaxWidth()
+                // Middle column: Total in bold green, Purchase and Expense below
+                Column(
+                    modifier = Modifier
+                        .weight(1.3f)
+                        .padding(horizontal = 6.dp),
+                    horizontalAlignment = Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "الإجمالي: ${StoreRepository.fmt(row.buy + row.exp)}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 15.5.sp,
+                        color = InvTotalGreen,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "الشراء: ${StoreRepository.fmt(row.buy)}",
+                        fontSize = 13.sp,
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "الخرج: ${StoreRepository.fmt(row.exp)}",
+                        fontSize = 13.sp,
+                        color = Color(0xFF64748B),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                // Left side (end in RTL): Print button + More options menu
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = onPrint,
+                        modifier = Modifier.testTag("seller_day_invoice_print_${row.date}")
                     ) {
-                        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("إجمالي الشراء", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text(money(row.buy), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            }
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("الخرج اليومي", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                                Text(money(row.exp), fontWeight = FontWeight.Bold, fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
-                            }
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("إجمالي الشراء والخرج", fontWeight = FontWeight.ExtraBold, fontSize = 14.sp)
-                                Text(money(row.buy + row.exp), fontWeight = FontWeight.ExtraBold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
-                            }
+                        Icon(
+                            imageVector = Icons.Default.Print,
+                            contentDescription = "طباعة فاتورة ${formatDmySlash(row.date)}",
+                            tint = Color(0xFF111827),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { menuOpen = true },
+                            modifier = Modifier.testTag("seller_day_invoice_menu_${row.date}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "خيارات فاتورة ${formatDmySlash(row.date)}",
+                                tint = Color(0xFF111827),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuOpen,
+                            onDismissRequest = { menuOpen = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("عرض الفاتورة") },
+                                onClick = {
+                                    menuOpen = false
+                                    onOpen()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("طباعة الفاتورة") },
+                                onClick = {
+                                    menuOpen = false
+                                    onPrint()
+                                }
+                            )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { selectedInvoiceRow = null },
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    Text("إغلاق", fontWeight = FontWeight.Bold)
                 }
             }
-        )
+        }
+    }
+}
+
+@Composable
+private fun SellerDayInvoiceFullScreen(
+    customer: Account,
+    group: DayGroup,
+    row: StoreRepository.SellerDayRow,
+    store: YafaceStore,
+    money: (Double) -> String,
+    onBack: () -> Unit,
+    onPrint: () -> Unit
+) {
+    BackHandler(onBack = onBack)
+
+    val detailLines = remember(store, customer.id, group.id, row) {
+        val whIds = store.warehouses
+            .filter { it.groupId == group.id && it.date == row.date }
+            .map { it.id }
+            .toSet()
+        val distLines = mutableListOf<SellerDayInvoiceDetailLine>()
+        store.sales
+            .filter { it.customerId == customer.id && it.warehouse in whIds }
+            .forEach { sale ->
+                sale.items.forEach { x ->
+                    var allocQty = 0.0
+                    var allocVal = 0.0
+                    x.lotAllocations.forEach { a ->
+                        val p = store.purchases.find { it.id == a.purchaseId }
+                        if (p != null) {
+                            allocQty += a.qty
+                            allocVal += a.qty * p.cost
+                        }
+                    }
+                    val total = round2(allocVal + kotlin.math.max(0.0, x.qty - allocQty) * x.cost)
+                    val unitPrice = if (x.qty > 0.0) round2(total / x.qty) else x.cost
+                    val itemName = store.items.find { it.id == x.itemId }?.name?.ifBlank { "شروة" } ?: "شروة"
+                    distLines.add(SellerDayInvoiceDetailLine(itemName, x.qty, unitPrice, total))
+                }
+            }
+        val distBuySum = round2(distLines.sumOf { it.total })
+        val distQtySum = round2(distLines.sumOf { it.qty })
+        if (distLines.isNotEmpty() &&
+            kotlin.math.abs(distBuySum - row.buy) < 0.05 &&
+            kotlin.math.abs(distQtySum - row.qty) < 0.05
+        ) {
+            distLines
+        } else {
+            val unitPrice = if (row.qty > 0.0) row.buy / row.qty else 0.0
+            listOf(SellerDayInvoiceDetailLine("تخازين", row.qty, unitPrice, row.buy))
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .navigationBarsPadding()
+            .statusBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        // Full-screen themed header
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            color = Color.Transparent,
+            shadowElevation = 3.dp
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(themeHeaderBrush())
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onBack)
+                        .testTag("seller_day_invoice_back"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(42.dp),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "رجوع",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "فاتورة الشراء اليومية",
+                        color = Color.White,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 18.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "${customer.name} — ${arabicDayNameFromDate(row.date)} ${formatDmySlash(row.date)}",
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onPrint)
+                        .testTag("seller_day_invoice_page_print"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.size(42.dp),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.15f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                Icons.Default.Print,
+                                contentDescription = "طباعة الفاتورة",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Week / Date Info Card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = InvCardFrameBg,
+                border = BorderStroke(1.2.dp, InvCardFrameBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = arabicDayNameFromDate(row.date),
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = Color(0xFF111827)
+                        )
+                        Text(
+                            text = formatDmySlash(row.date),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF475569)
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = group.name,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.5.sp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = groupRangeText(group),
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF64748B)
+                        )
+                    }
+                }
+            }
+
+            // Items table card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                border = BorderStroke(1.2.dp, Color(0xFFDAD4C8)),
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .background(Color(0xFFF3EFE6))
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("اسم الشروة", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, modifier = Modifier.weight(1.5f))
+                        Text("العدد", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
+                        Text("سعر الشراء", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        Text("الإجمالي", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                    }
+                    detailLines.forEachIndexed { idx, line ->
+                        HorizontalDivider(color = Color(0xFFE5DEC9))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(if (idx % 2 == 1) Color(0xFFFCFAF5) else Color.White)
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(line.name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1.5f))
+                            Text(StoreRepository.fmt(line.qty), fontSize = 13.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(0.75f))
+                            Text(money(line.unitPrice), fontSize = 13.sp, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                            Text(money(line.total), fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
+            // Summary totals card
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White,
+                border = BorderStroke(1.2.dp, InvCardFrameBorder),
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("عدد الحبة", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = Color(0xFF475569))
+                        Text(StoreRepository.fmt(row.qty), fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("إجمالي الشراء", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(money(row.buy), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("الخرج اليومي", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                        Text(money(row.exp), fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                    }
+                    HorizontalDivider(color = InvCardFrameBorder)
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("إجمالي الشراء والخرج", fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = InvTotalGreen)
+                        Text(money(row.buy + row.exp), fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, color = InvTotalGreen)
+                    }
+                }
+            }
+        }
+
+        // Bottom actions bar
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Button(
+                onClick = onPrint,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("seller_day_invoice_print_button")
+            ) {
+                Icon(Icons.Default.Print, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("طباعة الفاتورة", fontWeight = FontWeight.Bold)
+            }
+            OutlinedButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .weight(0.7f)
+                    .heightIn(min = 48.dp)
+                    .testTag("seller_day_invoice_close_button")
+            ) {
+                Text("رجوع", fontWeight = FontWeight.Bold)
+            }
+        }
     }
 }
 
@@ -979,8 +1351,8 @@ private fun BranchTransferDetail(
                         DecimalInputField("سعر شراء السعودي جديد", newPriceStr, { newPriceStr = it }, Modifier.weight(1f))
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DecimalInputField("خرج إيجار رداع جديد", rentRadaStr, { rentRadaStr = it }, Modifier.weight(1f))
-                        DecimalInputField("خرج القهوه جديد", rentShipStr, { rentShipStr = it }, Modifier.weight(1f))
+                        DecimalInputField("رداع ← القهوه", rentRadaStr, { rentRadaStr = it }, Modifier.weight(1f))
+                        DecimalInputField("القهوه ← مكان بيع", rentShipStr, { rentShipStr = it }, Modifier.weight(1f))
                     }
                     DecimalInputField(
                         "بيع الأسبوع المفصل (إجمالي البيع الأسبوعي)",
@@ -1022,7 +1394,7 @@ private fun BranchTransferDetail(
                         FinalResultRow("مبلغ الشراء القديم", money(result.oldTotal))
                         FinalResultRow("معامل الصرف", result.exchange.toString())
                         FinalResultRow("إجمالي الشراء الجديد", money(result.newTotal))
-                        FinalResultRow("إجمالي المصروفات (الشراء الجديد + الرداع + القهوه)", money(result.totalExpenses))
+                        FinalResultRow("إجمالي المصروفات (الشراء الجديد + القهوه + مكان البيع)", money(result.totalExpenses))
                         FinalResultRow(
                             "الفارق (البيع الأسبوعي − المصروفات)",
                             money(result.diff),

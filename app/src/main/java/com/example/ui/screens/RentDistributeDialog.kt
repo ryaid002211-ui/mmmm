@@ -61,7 +61,7 @@ fun RentDistributeScreen(
     }
 
     var selectedIds by remember(selectedGroup?.id) {
-        mutableStateOf(candidates.map { it.customer.id }.toSet())
+        mutableStateOf(emptySet<Long>())
     }
 
     val totalValue = totalStr.toDoubleOrNull() ?: 0.0
@@ -157,6 +157,16 @@ fun RentDistributeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         YafaceDropdown(
+                            label = "من وإلى مكان النقل *",
+                            items = RENT_TYPE_OPTIONS,
+                            selected = rentType,
+                            itemLabel = { if (it == "rada") "رداع ← القهوه" else "القهوه ← مكان بيع" },
+                            onSelect = { rentType = it },
+                            modifier = Modifier
+                                .weight(1.25f)
+                                .testTag("rent_type_dropdown")
+                        )
+                        YafaceDropdown(
                             label = "المجموعة (الأسابيع) *",
                             items = store.dayGroups,
                             selected = selectedGroup,
@@ -164,18 +174,8 @@ fun RentDistributeScreen(
                             onSelect = { selectedGroup = it },
                             placeholder = "اختر المجموعة",
                             modifier = Modifier
-                                .weight(1.15f)
+                                .weight(0.75f)
                                 .testTag("rent_group_dropdown")
-                        )
-                        YafaceDropdown(
-                            label = "نوع الخرج *",
-                            items = RENT_TYPE_OPTIONS,
-                            selected = rentType,
-                            itemLabel = { if (it == "rada") "خرج رداع" else "خرج القهوه جديد" },
-                            onSelect = { rentType = it },
-                            modifier = Modifier
-                                .weight(0.85f)
-                                .testTag("rent_type_dropdown")
                         )
                     }
 
@@ -220,6 +220,17 @@ fun RentDistributeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            YafaceDropdown(
+                                label = "اختر حساب مالك النقل *",
+                                items = store.rentOwners,
+                                selected = selectedRentOwner,
+                                itemLabel = { it.name },
+                                onSelect = { selectedRentOwner = it },
+                                placeholder = "اختر الحساب",
+                                modifier = Modifier
+                                    .weight(1.25f)
+                                    .testTag("rent_account_dropdown")
+                            )
                             OutlinedTextField(
                                 value = totalStr,
                                 onValueChange = { totalStr = it.toEnglishDigits() },
@@ -234,19 +245,8 @@ fun RentDistributeScreen(
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier
-                                    .weight(1.05f)
+                                    .weight(0.75f)
                                     .testTag("rent_total_input")
-                            )
-                            YafaceDropdown(
-                                label = "اختار الحساب *",
-                                items = store.rentOwners,
-                                selected = selectedRentOwner,
-                                itemLabel = { it.name },
-                                onSelect = { selectedRentOwner = it },
-                                placeholder = "اختر الحساب",
-                                modifier = Modifier
-                                    .weight(0.95f)
-                                    .testTag("rent_account_dropdown")
                             )
                         }
                         if (store.rentOwners.isEmpty()) {
@@ -295,7 +295,7 @@ fun RentDistributeScreen(
                     var selectedFolderId by remember(selectedGroup?.id) { mutableStateOf("") }
 
                     Text(
-                        text = "الحسابات المشمولة",
+                        text = "الحسابات المشمولة (${selectedIds.size})",
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
                         color = MaterialTheme.colorScheme.onSurface
@@ -311,7 +311,7 @@ fun RentDistributeScreen(
                     }
 
                     val filteredCandidates = remember(candidates, selectedFolderId) {
-                        if (selectedFolderId.isBlank()) candidates
+                        if (selectedFolderId.isBlank()) emptyList()
                         else candidates.filter { it.customer.folderId == selectedFolderId }
                     }
 
@@ -322,6 +322,20 @@ fun RentDistributeScreen(
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        selectedFolderId.isBlank() -> {
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                            ) {
+                                Text(
+                                    text = "يرجى تحديد المكان (المنطقة) أولاً لعرض الحسابات",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
                         }
                         candidates.isEmpty() -> {
                             Surface(
@@ -344,7 +358,7 @@ fun RentDistributeScreen(
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                             ) {
                                 Text(
-                                    text = "لا توجد حسابات في هذا المجلد ضمن هذه المجموعة",
+                                    text = "لا توجد حسابات في هذا المكان ضمن هذه المجموعة",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(14.dp)
@@ -413,14 +427,15 @@ fun RentDistributeScreen(
                 }
             }
 
-            // Card 3: Distribution Live Preview
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 2.dp
-            ) {
+            // Card 3: Distribution Live Preview (only visible after user selects accounts)
+            if (selectedIds.isNotEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 2.dp
+                ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -557,6 +572,7 @@ fun RentDistributeScreen(
                         }
                     }
                 }
+            }
             }
             Spacer(modifier = Modifier.height(8.dp))
         }

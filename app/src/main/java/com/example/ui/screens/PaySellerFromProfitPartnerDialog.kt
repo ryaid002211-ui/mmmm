@@ -249,10 +249,10 @@ fun PaySellerFromProfitPartnerDialog(
                         }
                     }
 
-                    // 1. Folder selector (تحديد المجلد)
+                    // 1. Folder selector (تحديد المكان)
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = "تحديد المجلد *",
+                            text = "تحديد المكان *",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
                             color = Color(0xFF1E293B)
@@ -280,7 +280,7 @@ fun PaySellerFromProfitPartnerDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = selectedFolder?.name ?: "اختر المجلد",
+                                        text = selectedFolder?.name ?: "اختر المكان",
                                         fontSize = 14.5.sp,
                                         fontWeight = if (selectedFolder != null) FontWeight.Bold else FontWeight.Medium,
                                         color = if (selectedFolder != null) Color(0xFF0F172A) else Color(0xFF64748B),
@@ -290,7 +290,7 @@ fun PaySellerFromProfitPartnerDialog(
                                     )
                                     Icon(
                                         imageVector = Icons.Default.ArrowDropDown,
-                                        contentDescription = "فتح قائمة المجلدات",
+                                        contentDescription = "فتح قائمة الأماكن",
                                         tint = Color(0xFF475569)
                                     )
                                 }
@@ -302,7 +302,7 @@ fun PaySellerFromProfitPartnerDialog(
                             ) {
                                 if (orderedFolders.isEmpty()) {
                                     DropdownMenuItem(
-                                        text = { Text("لا توجد مجلدات") },
+                                        text = { Text("لا توجد أماكن") },
                                         onClick = { folderMenuOpen = false }
                                     )
                                 } else {
@@ -338,8 +338,8 @@ fun PaySellerFromProfitPartnerDialog(
                         Box(modifier = Modifier.fillMaxWidth()) {
                             val enabled = selectedFolderId != null
                             val placeholderText = when {
-                                selectedFolderId == null -> "حدد المجلد أولاً"
-                                folderAccounts.isEmpty() -> "لا توجد حسابات في هذا المجلد"
+                                selectedFolderId == null -> "حدد المكان أولاً"
+                                folderAccounts.isEmpty() -> "لا توجد حسابات في هذا المكان"
                                 else -> "اختر الحساب"
                             }
                             Surface(
@@ -394,7 +394,7 @@ fun PaySellerFromProfitPartnerDialog(
                             ) {
                                 if (folderAccounts.isEmpty()) {
                                     DropdownMenuItem(
-                                        text = { Text("لا توجد حسابات في هذا المجلد") },
+                                        text = { Text("لا توجد حسابات في هذا المكان") },
                                         onClick = { partnerMenuOpen = false }
                                     )
                                 } else {
@@ -520,7 +520,7 @@ fun PaySellerFromProfitPartnerDialog(
                                     return@Button
                                 }
                                 if (selectedFolderId == null) {
-                                    StoreRepository.showToast("حدد المجلد أولاً")
+                                    StoreRepository.showToast("حدد المكان أولاً")
                                     return@Button
                                 }
                                 val targetId = selectedPartnerId

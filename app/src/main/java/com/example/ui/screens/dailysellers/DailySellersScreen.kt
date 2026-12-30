@@ -625,6 +625,7 @@ fun DailySellersScreen(
         val editing = weekDialogTarget.second
         WeekFormDialog(
             existing = editing,
+            existingWeeks = store.dailySellerWeeks,
             onSave = { name, start, end ->
                 StoreRepository.update { st ->
                     if (editing != null) {
@@ -702,9 +703,14 @@ fun DailySellersScreen(
             usedCount = countTypeUsage(store, t.name),
             onEdit = { typeDialogTarget = true to t },
             onDelete = {
-                StoreRepository.update { st -> st.dailySellerTypes.removeAll { it.id == t.id } }
+                StoreRepository.update { st ->
+                    st.dailySellerTypes.find { it.id == t.id }?.let {
+                        com.example.data.TrashManager.recordDailyType(st, it)
+                    }
+                    st.dailySellerTypes.removeAll { it.id == t.id }
+                }
                 typeActionsTarget = null
-                StoreRepository.showToast("تم حذف النوع")
+                StoreRepository.showToast("تم نقل النوع إلى سلة المحذوفات")
             },
             onDismiss = { typeActionsTarget = null }
         )
@@ -801,8 +807,16 @@ fun DailySellersScreen(
                         val ids = selectedIds
                         StoreRepository.update { st ->
                             when (currentView) {
-                                DailyView.HOME -> st.dailySellerWeeks.removeAll { it.id in ids }
+                                DailyView.HOME -> {
+                                    st.dailySellerWeeks.filter { it.id in ids }.forEach { w ->
+                                        com.example.data.TrashManager.recordDailyWeek(st, w)
+                                    }
+                                    st.dailySellerWeeks.removeAll { it.id in ids }
+                                }
                                 DailyView.ACCOUNTS -> {
+                                    st.dailySellerAccounts.filter { it.id in ids }.forEach { acc ->
+                                        com.example.data.TrashManager.recordDailyAccount(st, acc)
+                                    }
                                     st.dailySellerAccounts.removeAll { it.id in ids }
                                     st.dailySellerWeeks.forEach { w ->
                                         w.accountIds.removeAll { it in ids }
@@ -811,8 +825,11 @@ fun DailySellersScreen(
                                 }
                                 DailyView.ACCOUNT_WEEKS -> {
                                     val accId = currentAccountId.orEmpty()
+                                    val accName = st.dailySellerAccounts.find { it.id == accId }?.name ?: "بياع"
                                     ids.forEach { wId ->
                                         st.dailySellerWeeks.find { it.id == wId }?.let { w ->
+                                            val ents = w.entries[accId].orEmpty()
+                                            com.example.data.TrashManager.recordDailyWeekAccount(st, w, accId, accName, ents)
                                             w.accountIds.remove(accId)
                                             w.entries.remove(accId)
                                         }
@@ -821,6 +838,11 @@ fun DailySellersScreen(
                                 DailyView.WEEK -> {
                                     val wId = currentWeekId.orEmpty()
                                     st.dailySellerWeeks.find { it.id == wId }?.let { w ->
+                                        ids.forEach { accId ->
+                                            val accName = st.dailySellerAccounts.find { it.id == accId }?.name ?: "بياع"
+                                            val ents = w.entries[accId].orEmpty()
+                                            com.example.data.TrashManager.recordDailyWeekAccount(st, w, accId, accName, ents)
+                                        }
                                         w.accountIds.removeAll { it in ids }
                                         ids.forEach { w.entries.remove(it) }
                                     }
@@ -828,14 +850,20 @@ fun DailySellersScreen(
                                 DailyView.SELLER -> {
                                     val wId = currentWeekId.orEmpty()
                                     val accId = currentAccountId.orEmpty()
-                                    st.dailySellerWeeks.find { it.id == wId }?.entries?.get(accId)?.removeAll { it.id in ids }
+                                    val accName = st.dailySellerAccounts.find { it.id == accId }?.name ?: "بياع"
+                                    st.dailySellerWeeks.find { it.id == wId }?.let { w ->
+                                        w.entries[accId]?.filter { it.id in ids }?.forEach { ent ->
+                                            com.example.data.TrashManager.recordDailyEntry(st, w, accId, accName, ent)
+                                        }
+                                        w.entries[accId]?.removeAll { it.id in ids }
+                                    }
                                 }
                                 DailyView.TYPES -> Unit
                             }
                         }
                         confirmDelete = false
                         clearSelection()
-                        StoreRepository.showToast("تم المسح")
+                        StoreRepository.showToast("تم النقل إلى سلة المحذوفات")
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RedDanger)
                 ) { Text("مسح") }

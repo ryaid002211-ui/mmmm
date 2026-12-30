@@ -462,11 +462,19 @@ fun DocumentDesignerPreview(
                                         .padding(vertical = rowPadV, horizontal = 4.dp)
                                 ) {
                                     rVals.forEachIndexed { cIdx, v ->
+                                        val cellColor = when {
+                                            docType == "ledger" && cIdx == 1 && v != "—" -> Color(0xFF16804A)
+                                            docType == "ledger" && cIdx == 2 && v != "—" -> redColor
+                                            docType == "ledger" && cIdx == 3 -> if (v.trim().startsWith("-")) redColor else Color(0xFF16804A)
+                                            cIdx == 3 -> redColor
+                                            else -> generalColor
+                                        }
+                                        val isBold = cIdx == 3 || (docType == "ledger" && (cIdx == 1 || cIdx == 2) && v != "—")
                                         Text(
                                             text = v,
-                                            color = if (cIdx == 3) redColor else generalColor,
+                                            color = cellColor,
                                             fontSize = (baseFont - 1.2).sp,
-                                            fontWeight = if (cIdx == 3) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
                                             modifier = Modifier.weight(if (cIdx == 0) 1.5f else 1f),
                                             textAlign = TextAlign.Center,
                                             maxLines = 1

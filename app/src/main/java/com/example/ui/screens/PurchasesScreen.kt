@@ -38,7 +38,11 @@ data class PurchaseDraftLine(
 }
 
 @Composable
-fun PurchasesScreen(onBack: () -> Unit) {
+fun PurchasesScreen(
+    onBack: () -> Unit,
+    payType: String = "credit",
+    onPayTypeChange: (String) -> Unit = {}
+) {
     BackHandler(onBack = onBack)
     val store by StoreRepository.store.collectAsState()
     val base = StoreRepository.purchaseCurrency(store)
@@ -63,8 +67,6 @@ fun PurchasesScreen(onBack: () -> Unit) {
     val draft = remember { mutableStateListOf<PurchaseDraftLine>() }
     val fxLines = remember { mutableStateListOf<FxPurchaseLine>() }
 
-    var payOpen by remember { mutableStateOf(false) }
-    var payType by remember { mutableStateOf("credit") }
     var fxOpen by remember { mutableStateOf(false) }
     var selectedFxCurrency by remember { mutableStateOf(store.currencies.firstOrNull { it.name != base } ?: store.currencies.firstOrNull()) }
     var fxUnitsStr by remember { mutableStateOf("") }
@@ -74,6 +76,14 @@ fun PurchasesScreen(onBack: () -> Unit) {
     var selectedBox by remember { mutableStateOf(store.cashboxes.firstOrNull { it.scope == "main" } ?: store.cashboxes.firstOrNull()) }
     var returnsOpen by remember { mutableStateOf(false) }
     var showReturnDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(payType) {
+        if (payType == "credit") {
+            fxLines.clear()
+            fxOpen = false
+            paidStr = "0"
+        }
+    }
 
     val draftTotal = round2(draft.sumOf { it.total })
     val fxTotal = round2(fxLines.sumOf { it.baseValue })
@@ -104,13 +114,6 @@ fun PurchasesScreen(onBack: () -> Unit) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                VoucherDatePickerField(
-                    label = "تاريخ فاتورة الشراء",
-                    dateIso = date,
-                    onDateSelected = { date = it },
-                    useCreamStyle = false,
-                    testTag = "purchase_invoice_date"
-                )
                 DayGroupAndDaySelector(
                     dayGroups = store.dayGroups,
                     days = store.warehouses,
@@ -210,25 +213,9 @@ fun PurchasesScreen(onBack: () -> Unit) {
                     }
                 }
 
-                // Collapsible payment type matching ui.js patch
-                val typeText = when (payType) { "cash" -> "نقد"; "partial" -> "جزئي"; else -> "آجل" }
-                OutlinedButton(onClick = { payOpen = !payOpen }, modifier = Modifier.fillMaxWidth()) {
-                    Text("💳 نوع الدفع: $typeText")
-                }
-                if (payOpen) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("credit" to "آجل", "cash" to "نقد", "partial" to "جزئي").forEach { (code, lbl) ->
-                            FilterChip(
-                                selected = payType == code,
-                                onClick = {
-                                    payType = code
-                                    if (code == "credit") { fxLines.clear(); fxOpen = false; paidStr = "0" }
-                                },
-                                label = { Text(lbl) }
-                            )
-                        }
-                    }
-                    if (payType != "credit") {
+                // Payment details shown automatically when payType != "credit" (selector moved to top bar)
+                if (payType != "credit") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { fxOpen = !fxOpen }, modifier = Modifier.fillMaxWidth()) {
                             Text("💱 الدفع بالعملات (${fxLines.size})")
                         }
@@ -317,7 +304,7 @@ fun PurchasesScreen(onBack: () -> Unit) {
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { draft.clear(); fxLines.clear(); payType = "credit"; payOpen = false }, modifier = Modifier.weight(1f)) {
+                    OutlinedButton(onClick = { draft.clear(); fxLines.clear(); fxOpen = false; paidStr = "0"; onPayTypeChange("credit") }, modifier = Modifier.weight(1f)) {
                         Text("تفريغ")
                     }
                     Button(
@@ -356,9 +343,13 @@ fun PurchasesScreen(onBack: () -> Unit) {
                                 val supId = draft.firstOrNull()?.supplierId
                                 if (supId != null && dueAmount > 0.0) {
                                     st.suppliers.find { it.id == supId }?.let { sup ->
+                                        val supLines = draft.filter { it.supplierId == supId }.ifEmpty { draft }
+                                        val detailNote = StoreRepository.formatPurchaseQtyCostLines(
+                                            supLines.map { it.qty to it.cost }
+                                        )
                                         sup.balance = round2(sup.balance + dueAmount)
                                         sup.transactions.add(
-                                            AccountTxn(ref, date, "فاتورة شراء", "مرجع $ref (إجمالي ${StoreRepository.fmt(draftTotal)}، مدفوع ${StoreRepository.fmt(totalPaid)})", dueAmount, 0.0, sup.balance, ref)
+                                            AccountTxn(ref, date, "فاتورة شراء", detailNote, dueAmount, 0.0, sup.balance, ref)
                                         )
                                     }
                                 }
@@ -374,13 +365,20 @@ fun PurchasesScreen(onBack: () -> Unit) {
                                     }
                                 }
                             }
-                            draft.clear(); fxLines.clear(); payType = "credit"; payOpen = false; fxOpen = false; paidStr = "0"
+                            draft.clear(); fxLines.clear(); fxOpen = false; paidStr = "0"; onPayTypeChange("credit")
                             StoreRepository.showToast("تم حفظ فاتورة الشراء $ref")
                         },
                         modifier = Modifier.weight(1.5f),
                         colors = ButtonDefaults.buttonColors(containerColor = GreenSuccess)
                     ) { Text("حفظ فاتورة الشراء كاملة", fontWeight = FontWeight.Bold) }
                 }
+                VoucherDatePickerField(
+                    label = "تاريخ فاتورة الشراء",
+                    dateIso = date,
+                    onDateSelected = { date = it },
+                    useCreamStyle = false,
+                    testTag = "purchase_invoice_date"
+                )
             }
         }
 

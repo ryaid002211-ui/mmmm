@@ -382,9 +382,13 @@ fun WarehousesScreen(
     // ===== Add / Edit Day Group Dialog =====
     if (showAddGroup || editingGroup != null) {
         val editing = editingGroup
-        var name by remember(editing) { mutableStateOf(editing?.name ?: "") }
+        val existingWeekPairs = remember(store.dayGroups) { store.dayGroups.map { it.start to it.name } }
         var start by remember(editing) { mutableStateOf(editing?.start?.ifBlank { todayIso() } ?: todayIso()) }
         var end by remember(editing) { mutableStateOf(editing?.end?.ifBlank { todayIso() } ?: todayIso()) }
+        var nameManuallyEdited by remember(editing) { mutableStateOf(editing != null) }
+        var name by remember(editing) {
+            mutableStateOf(editing?.name ?: suggestMonthWeekName(start, existingWeekPairs))
+        }
         var selectedAccountIds by remember(editing) { mutableStateOf(editing?.accountIds?.toSet() ?: emptySet()) }
         var showSellerError by remember(editing) { mutableStateOf(false) }
         val rangePreview = remember(start, end) {
@@ -398,13 +402,26 @@ fun WarehousesScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.verticalScroll(rememberScrollState())
                 ) {
-                    OutlinedTextField(value = name, onValueChange = { name = it.toEnglishDigits() }, label = { Text("اسم الأسبوع *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it.toEnglishDigits()
+                            nameManuallyEdited = true
+                        },
+                        label = { Text("اسم الأسبوع *") },
+                        placeholder = { Text("مثال: ديسمبر 1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     VoucherDatePickerField(
                         label = "تاريخ البداية",
                         dateIso = start,
                         onDateSelected = {
                             start = it
                             if (end.isNotBlank() && end < it) end = it
+                            if (editing == null && !nameManuallyEdited) {
+                                name = suggestMonthWeekName(it, existingWeekPairs)
+                            }
                         },
                         useCreamStyle = false,
                         testTag = "day_group_start_date"
@@ -1128,10 +1145,13 @@ fun ItemsScreen(onBack: () -> Unit) {
                 Button(
                     onClick = {
                         StoreRepository.update { st ->
+                            st.items.find { it.id == target.id }?.let {
+                                com.example.data.TrashManager.recordItem(st, it)
+                            }
                             st.items.removeAll { it.id == target.id }
                         }
                         deleteItem = null
-                        StoreRepository.showToast("تم حذف ${target.name}")
+                        StoreRepository.showToast("تم نقل ${target.name} إلى سلة المحذوفات")
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
                     modifier = Modifier.testTag("confirm_delete_item_btn")

@@ -67,6 +67,19 @@ object AndroidActions {
         }
     }
 
+    fun dialPhone(context: Context, phone: String) {
+        val clean = phone.filter { it.isDigit() || it == '+' }
+        if (clean.isBlank()) {
+            StoreRepository.showToast("لا يوجد رقم هاتف لهذا الحساب")
+            return
+        }
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean")))
+        }.onFailure {
+            StoreRepository.showToast("تعذر فتح الاتصال")
+        }
+    }
+
     /**
      * Exact HTML/CSS printing via Android WebView + PrintManager.
      * Supports full RTL Arabic layout, merged table headers, colors, dotted borders, and page breaks.

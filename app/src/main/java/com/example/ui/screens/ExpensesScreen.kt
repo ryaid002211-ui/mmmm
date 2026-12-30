@@ -293,7 +293,7 @@ fun ExpenseInvoiceScreen(onBack: () -> Unit) {
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = StoreRepository.fmtAmount(dayBreakdown.expensePerEffectiveUnit, base),
+                                    text = StoreRepository.fmtAmount3(dayBreakdown.expensePerEffectiveUnit, base),
                                     fontWeight = FontWeight.ExtraBold,
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.primary
@@ -321,7 +321,7 @@ fun ExpenseInvoiceScreen(onBack: () -> Unit) {
                                     }
                                     Column(horizontalAlignment = Alignment.End) {
                                         Text(
-                                            "للحبة: ${StoreRepository.fmtAmount(row.expensePerPhysicalUnit, base)}",
+                                            "للحبة: ${StoreRepository.fmtAmount3(row.expensePerPhysicalUnit, base)}",
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.5.sp,
                                             color = MaterialTheme.colorScheme.primary
@@ -722,7 +722,7 @@ fun ExpensesScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "خرج الحبة المحتسبة (1): ${StoreRepository.fmtAmount(bd.expensePerEffectiveUnit, base)}",
+                            text = "خرج الحبة المحتسبة (1): ${StoreRepository.fmtAmount3(bd.expensePerEffectiveUnit, base)}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary

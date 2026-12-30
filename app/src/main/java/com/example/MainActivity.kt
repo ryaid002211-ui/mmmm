@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.example.ui.AndroidActions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -25,8 +26,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
@@ -59,13 +64,20 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import android.app.Activity
+import androidx.compose.ui.platform.LocalContext
 import com.example.data.StoreRepository
 import com.example.data.toEnglishDigits
+import com.example.drive.GoogleDriveManager
+import com.example.drive.safeDeviceLabel
+import com.example.licensing.GoogleSignInOutcome
+import com.example.licensing.LicenseRepository
 import com.example.ui.ThemedQatLogo
 import com.example.ui.screens.*
 import com.example.ui.screens.dailysellers.DailySellersScreen
 import com.example.ui.theme.*
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val PAGE_TITLES = mapOf(
     "dashboard" to "الرئيسية",
@@ -74,16 +86,16 @@ private val PAGE_TITLES = mapOf(
     "expenseInvoice" to "تقسيم الخرج قديم",
     "expenseAccountsPage" to "فواتير المصروفات",
     "customers" to "حسابات البياعين",
-    "suppliers" to "حسابات الموردين",
+    "suppliers" to "حسابات الرعية",
     "expenseOwners" to "حسابات المصروفات للعمال والمواد",
     "rentAccounts" to "حسابات الاجارات جديد",
     "rentDistribute" to "تقسيم خرج الاجارات",
     "distributionHub" to "تقسيم الإيجارات والسعودي",
-    "profitAccounts" to "حسابات الارباح للمورد والبياع",
+    "profitAccounts" to "حسابات الارباح للرعية والبياع",
     "generalAccounts" to "الحسابات الخصوصية",
     "chartOfAccounts" to "دليل الحسابات",
     "sellerExchangeRate" to "شراء السعودي وتقسيمه على البياعين",
-    "accountsHub" to "حسابات الموردين / والمصروفات",
+    "accountsHub" to "حسابات الرعية والمصروفات",
     "cashboxes" to "الصرافين شمال",
     "cashboxesSouth" to "الصرافين جنوب",
     "warehouses" to "الاسابيع",
@@ -92,14 +104,14 @@ private val PAGE_TITLES = mapOf(
     "reports" to "تقارير الأرباح",
     "dailySellers" to "تفصيل البياعين اليومي",
     "activity" to "ملخص النشاط",
-    "fxAccounts" to "حساب تنقيص من حسابات الرعيه",
     "sales" to "المبيعات والمرتجعات",
     "annualInventory" to "الجرد السنوي",
-    "movement" to "حركة المخزون"
+    "movement" to "حركة المخزون",
+    "smartAi" to "المساعد الذكي"
 )
 
 private val FOCUS_HEADER_PAGES = setOf(
-    "customers", "suppliers", "expenseOwners", "rentAccounts", "rentDistribute", "profitAccounts", "generalAccounts", "chartOfAccounts", "sellerExchangeRate", "dailySellers", "cashboxes", "cashboxesSouth"
+    "customers", "suppliers", "expenseOwners", "rentAccounts", "rentDistribute", "profitAccounts", "generalAccounts", "chartOfAccounts", "sellerExchangeRate", "dailySellers", "cashboxes", "cashboxesSouth", "smartAi"
 )
 
 class MainActivity : ComponentActivity() {
@@ -123,9 +135,58 @@ class MainActivity : ComponentActivity() {
                 fontFamily = store.settings.fontFamily,
                 fontWeight = store.settings.fontWeight
             ) {
-                var showSplash by remember { mutableStateOf(true) }
-                var unlocked by remember {
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+                var unlocked by rememberSaveable {
                     mutableStateOf(!store.settings.appLockEnabled || store.settings.appPin.isBlank())
+                }
+                val activityContext = LocalContext.current
+                val appDeviceCode = remember(store.settings.deviceId) {
+                    LicenseRepository.resolveDeviceCode(activityContext, store.settings.deviceId)
+                }
+                var signedInUid by remember { mutableStateOf(LicenseRepository.currentUser()?.uid.orEmpty()) }
+
+                // Observe FirebaseAuth silently so any Google sign-in triggers automatic background registration & sync
+                DisposableEffect(Unit) {
+                    val auth = LicenseRepository.auth()
+                    val listener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { firebaseAuth ->
+                        signedInUid = firebaseAuth.currentUser?.uid.orEmpty()
+                    }
+                    auth.addAuthStateListener(listener)
+                    onDispose { auth.removeAuthStateListener(listener) }
+                }
+
+                // Silently register device code on launch when authorized — no registration dialog shown
+                LaunchedEffect(showSplash, appDeviceCode) {
+                    if (showSplash) return@LaunchedEffect
+                    val current = LicenseRepository.currentUser()
+                        ?: LicenseRepository.trySilentGoogleSignIn(activityContext)
+                    if (current != null) {
+                        signedInUid = current.uid
+                        LicenseRepository.verifyOrRegisterLicense(
+                            context = activityContext,
+                            deviceCode = appDeviceCode,
+                            usedCount = StoreRepository.currentVoucherCount(store)
+                        )
+                    }
+                }
+
+                // Real-time sync from لوحه التحكم.html while signed in
+                LaunchedEffect(signedInUid, appDeviceCode) {
+                    if (signedInUid.isNotBlank()) {
+                        LicenseRepository.observeLicense(activityContext, appDeviceCode).collect { }
+                    }
+                }
+
+                // Debounced push of monotonic 250-voucher count to Firestore
+                LaunchedEffect(signedInUid, appDeviceCode, store.settings.trialVoucherCount) {
+                    if (signedInUid.isNotBlank() && store.settings.trialVoucherCount > 0) {
+                        delay(2500)
+                        LicenseRepository.syncUsageCount(
+                            context = activityContext,
+                            deviceCode = appDeviceCode,
+                            usedCount = StoreRepository.currentVoucherCount()
+                        )
+                    }
                 }
 
                 LaunchedEffect(toastMsg, toastSeq) {
@@ -137,7 +198,7 @@ class MainActivity : ComponentActivity() {
 
                 androidx.compose.animation.Crossfade(
                     targetState = showSplash,
-                    animationSpec = androidx.compose.animation.core.tween(450),
+                    animationSpec = androidx.compose.animation.core.tween(500),
                     label = "splash_transition"
                 ) { isSplash ->
                     if (isSplash) {
@@ -147,15 +208,18 @@ class MainActivity : ComponentActivity() {
                             expectedPin = store.settings.appPin,
                             onUnlocked = { unlocked = true }
                         )
-                    } else if (!store.settings.setupWizardCompleted) {
-                        SetupWizardScreen(
-                            toastMsg = toastMsg,
-                            onFinish = {
-                                StoreRepository.update { it.settings.setupWizardCompleted = true }
-                            }
-                        )
                     } else {
-                        YafaceAppShell(toastMsg = toastMsg)
+                        val needsSetup = !store.settings.setupWizardCompleted
+                        if (needsSetup) {
+                            SetupWizardScreen(
+                                toastMsg = toastMsg,
+                                onFinish = {
+                                    StoreRepository.update { it.settings.setupWizardCompleted = true }
+                                }
+                            )
+                        } else {
+                            YafaceAppShell(toastMsg = toastMsg)
+                        }
                     }
                 }
             }
@@ -217,7 +281,7 @@ private fun AppLockGate(expectedPin: String, onUnlocked: () -> Unit) {
 
 @Composable
 private fun YafaceAppShell(toastMsg: String?) {
-    var currentPage by remember { mutableStateOf("dashboard") }
+    var currentPage by rememberSaveable { mutableStateOf("dashboard") }
     var navOpen by remember { mutableStateOf(false) }
     var settingsDrawerOpen by remember { mutableStateOf(false) }
     var settingsPageKey by remember { mutableStateOf<String?>(null) }
@@ -232,13 +296,49 @@ private fun YafaceAppShell(toastMsg: String?) {
     var showHomeSearch by remember { mutableStateOf(false) }
     var showHomeNotifications by remember { mutableStateOf(false) }
     var showHomeQuickAdd by remember { mutableStateOf(false) }
+    var posPayType by rememberSaveable { mutableStateOf("credit") }
+    var purchasePayType by rememberSaveable { mutableStateOf("credit") }
+    var topBarPayMenuOpen by remember { mutableStateOf(false) }
 
     val store by StoreRepository.store.collectAsState()
+    val showActivationPrompt by StoreRepository.showActivationPrompt.collectAsState()
+    var promptBusy by remember { mutableStateOf(false) }
+    var promptStatusMessage by remember { mutableStateOf("") }
+    var promptStatusIsError by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val exitScope = rememberCoroutineScope()
+    var showExitBackupDialog by remember { mutableStateOf(false) }
+    var exitBackupBusy by remember { mutableStateOf(false) }
+    var exitPromptShownOnce by remember { mutableStateOf(false) }
     val homeAlertCount = remember(store) { computeHomeAlerts(store).size }
 
     val navigate: (String) -> Unit = { route ->
         currentPage = route
         navOpen = false
+        settingsDrawerOpen = false
+        topBarPayMenuOpen = false
+    }
+
+    val hasFullScreenOperation = remitRequest != null ||
+        xferRequest.first ||
+        boxTransferRequest != null ||
+        exchangeRequest.first ||
+        transferBetweenRequest.first
+
+    val shouldPromptExitBackup = currentPage == "dashboard" &&
+        !navOpen && !showHomeQuickAdd && !settingsDrawerOpen && settingsPageKey == null &&
+        remitRequest == null && !showReceiveFromProfitDialog && !xferRequest.first &&
+        boxTransferRequest == null && !exchangeRequest.first && !transferBetweenRequest.first &&
+        !showHomeSearch && !showHomeNotifications && !showActivationPrompt &&
+        store.settings.gdriveConnected && store.settings.gdriveBackupOnExit &&
+        (store.settings.gdriveRepeatExitPrompt || !exitPromptShownOnce)
+
+    if (shouldPromptExitBackup) {
+        BackHandler {
+            exitPromptShownOnce = true
+            showExitBackupDialog = true
+        }
     }
 
     if (navOpen) {
@@ -252,16 +352,23 @@ private fun YafaceAppShell(toastMsg: String?) {
                 HomeTopBar(
                     alertCount = homeAlertCount,
                     isMenuOpen = navOpen,
+                    isSettingsOpen = settingsDrawerOpen && !hasFullScreenOperation,
                     isQuickOpen = showHomeQuickAdd,
                     onOpenMenu = {
                         showHomeQuickAdd = false
-                        navOpen = !navOpen
+                        if (settingsDrawerOpen) {
+                            settingsDrawerOpen = false
+                            navOpen = true
+                        } else {
+                            navOpen = !navOpen
+                        }
                     },
                     onOpenSearch = { showHomeSearch = true },
                     onOpenNotifications = { showHomeNotifications = true },
-                    onOpenSmart = { StoreRepository.showToast("الذكي — قريباً") },
+                    onOpenSmart = { navigate("smartAi") },
                     onOpenQuickAdd = {
                         navOpen = false
+                        settingsDrawerOpen = false
                         showHomeQuickAdd = !showHomeQuickAdd
                     }
                 )
@@ -291,7 +398,10 @@ private fun YafaceAppShell(toastMsg: String?) {
                         }
                     } else {
                         IconButton(
-                            onClick = { navOpen = !navOpen },
+                            onClick = {
+                                settingsDrawerOpen = false
+                                navOpen = !navOpen
+                            },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(Color.White.copy(alpha = 0.14f))
@@ -328,6 +438,86 @@ private fun YafaceAppShell(toastMsg: String?) {
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    if (currentPage == "purchases" || currentPage == "pos") {
+                        val isPos = currentPage == "pos"
+                        val currentPay = if (isPos) posPayType else purchasePayType
+                        val payOptions = if (isPos) {
+                            listOf("credit" to "آجل", "partial" to "جزئي", "cash" to "نقداً")
+                        } else {
+                            listOf("credit" to "آجل", "cash" to "نقد", "partial" to "جزئي")
+                        }
+                        val payLabel = payOptions.find { it.first == currentPay }?.second ?: "آجل"
+                        Box {
+                            Surface(
+                                onClick = { topBarPayMenuOpen = true },
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color.White.copy(alpha = 0.18f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.4f)),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("topbar_pay_type_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Payments,
+                                        contentDescription = "نوع الدفع",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "الدفع: $payLabel",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = topBarPayMenuOpen,
+                                onDismissRequest = { topBarPayMenuOpen = false }
+                            ) {
+                                payOptions.forEach { (code, lbl) ->
+                                    val selected = currentPay == code
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = lbl,
+                                                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        trailingIcon = if (selected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        onClick = {
+                                            if (isPos) posPayType = code else purchasePayType = code
+                                            topBarPayMenuOpen = false
+                                        },
+                                        modifier = Modifier.testTag("topbar_pay_option_$code")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -342,6 +532,7 @@ private fun YafaceAppShell(toastMsg: String?) {
                     .clipToBounds()
             ) {
                 when (currentPage) {
+                    "smartAi" -> SmartAiScreen(onClose = { navigate("dashboard") })
                     "dashboard" -> HomeScreen(
                         onNavigate = navigate,
                         onOpenRemit = { kind -> remitRequest = kind to null },
@@ -351,17 +542,26 @@ private fun YafaceAppShell(toastMsg: String?) {
                     )
                     "pos" -> PosScreen(
                         onNavigateCashboxes = { navigate("cashboxes") },
-                        onBack = { navigate("dashboard") }
+                        onBack = { navigate("dashboard") },
+                        payType = posPayType,
+                        onPayTypeChange = { posPayType = it }
                     )
-                    "purchases" -> PurchasesScreen(onBack = { navigate("dashboard") })
+                    "purchases" -> PurchasesScreen(
+                        onBack = { navigate("dashboard") },
+                        payType = purchasePayType,
+                        onPayTypeChange = { purchasePayType = it }
+                    )
                     "expenseInvoice" -> ExpenseInvoiceScreen(onBack = { navigate("dashboard") })
                     "expenseAccountsPage" -> ExpensesScreen(
                         onOpenExpenseInvoice = { navigate("expenseInvoice") },
                         onBack = { navigate("dashboard") }
                     )
                     "accountsHub" -> AccountsHubScreen(
+                        onOpenCustomers = { navigate("customers") },
                         onOpenSuppliers = { navigate("suppliers") },
+                        onOpenRentAccounts = { navigate("rentAccounts") },
                         onOpenExpenseOwners = { navigate("expenseOwners") },
+                        onOpenProfitAccounts = { navigate("profitAccounts") },
                         onBack = { navigate("dashboard") }
                     )
                     "distributionHub" -> DistributionHubScreen(
@@ -373,7 +573,7 @@ private fun YafaceAppShell(toastMsg: String?) {
                         kind = "customer",
                         onOpenRemit = { kind -> remitRequest = kind to null },
                         onOpenTransferBetween = { key -> transferBetweenRequest = true to key },
-                        onBack = { navigate("dashboard") }
+                        onBack = { navigate("accountsHub") }
                     )
                     "suppliers" -> AccountsScreen(
                         kind = "supplier",
@@ -391,7 +591,7 @@ private fun YafaceAppShell(toastMsg: String?) {
                         kind = "rentOwner",
                         onOpenRemit = { kind -> remitRequest = kind to null },
                         onOpenTransferBetween = { key -> transferBetweenRequest = true to key },
-                        onBack = { navigate("dashboard") }
+                        onBack = { navigate("accountsHub") }
                     )
                     "rentDistribute" -> RentDistributeScreen(
                         store = store,
@@ -402,7 +602,7 @@ private fun YafaceAppShell(toastMsg: String?) {
                         kind = "profitPartner",
                         onOpenRemit = { kind -> remitRequest = kind to null },
                         onOpenTransferBetween = { key -> transferBetweenRequest = true to key },
-                        onBack = { navigate("dashboard") }
+                        onBack = { navigate("accountsHub") }
                     )
                     "generalAccounts" -> AccountsScreen(
                         kind = "generalAccount",
@@ -444,7 +644,6 @@ private fun YafaceAppShell(toastMsg: String?) {
                     "reports" -> ReportsScreen(onBack = { navigate("dashboard") })
                     "dailySellers" -> DailySellersScreen(onBack = { navigate("dashboard") })
                     "activity" -> ActivityScreen(onBack = { navigate("dashboard") })
-                    "fxAccounts" -> FxAccountsScreen(onBack = { navigate("dashboard") })
                     "sales" -> SalesScreen(onBack = { navigate("dashboard") })
                     "annualInventory" -> AnnualInventoryScreen(onBack = { navigate("dashboard") })
                     "movement" -> MovementScreen(onBack = { navigate("dashboard") })
@@ -706,7 +905,6 @@ private fun YafaceAppShell(toastMsg: String?) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             val quickDrawerItems = listOf(
                                 SidebarItemEntry("chartOfAccounts", "📑", "دليل الحسابات", route = "chartOfAccounts"),
-                                SidebarItemEntry("fxAccounts", "💱", "حسابات تنقيص من حسابات الرعية", route = "fxAccounts"),
                                 SidebarItemEntry("expenseAccountsPage", "💵", "فواتير المصروفات", route = "expenseAccountsPage"),
                                 SidebarItemEntry("generalAccounts", "📒", "الحسابات الخصوصية", route = "generalAccounts"),
                                 SidebarItemEntry("reports", "📊", "تقارير الأرباح", comingSoon = true)
@@ -737,6 +935,61 @@ private fun YafaceAppShell(toastMsg: String?) {
                                 }
                             }
                         }
+                    }
+                }
+
+                // Settings Drawer appearing below the top bar (same behavior as side menu, no Settings header bar)
+                BackHandler(enabled = settingsDrawerOpen && !hasFullScreenOperation) {
+                    settingsDrawerOpen = false
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = settingsDrawerOpen && !hasFullScreenOperation,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0x6B0A0F1E))
+                            .pointerInput(isRtl) {
+                                detectHorizontalDragGestures { _, dragAmount ->
+                                    val shouldClose = if (isRtl) dragAmount > 15f else dragAmount < -15f
+                                    if (shouldClose) settingsDrawerOpen = false
+                                }
+                            }
+                            .clickable { settingsDrawerOpen = false }
+                    )
+                }
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = settingsDrawerOpen && !hasFullScreenOperation,
+                    enter = slideInHorizontally(initialOffsetX = { if (isRtl) it else -it }),
+                    exit = slideOutHorizontally(targetOffsetX = { if (isRtl) it else -it }),
+                    modifier = Modifier.align(Alignment.CenterStart)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .widthIn(max = 360.dp)
+                            .fillMaxHeight()
+                            .clickable(enabled = false) {}
+                            .pointerInput(isRtl) {
+                                detectHorizontalDragGestures { _, dragAmount ->
+                                    val shouldClose = if (isRtl) dragAmount > 15f else dragAmount < -15f
+                                    if (shouldClose) settingsDrawerOpen = false
+                                }
+                            },
+                        shape = RectangleShape,
+                        color = MaterialTheme.colorScheme.background,
+                        border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 16.dp
+                    ) {
+                        SettingsDrawerList(
+                            onSelectPage = { key ->
+                                settingsDrawerOpen = false
+                                settingsPageKey = key
+                            }
+                        )
                     }
                 }
             }
@@ -788,8 +1041,8 @@ private fun YafaceAppShell(toastMsg: String?) {
             )
         }
 
-        // Crimson Settings Drawer
-        if (settingsDrawerOpen) {
+        // Fallback Settings Drawer when opened from inside full-screen operation pages
+        if (settingsDrawerOpen && hasFullScreenOperation) {
             SettingsDrawerSheet(
                 onSelectPage = { key ->
                     settingsDrawerOpen = false
@@ -820,6 +1073,159 @@ private fun YafaceAppShell(toastMsg: String?) {
                 store = store,
                 onNavigate = navigate,
                 onDismiss = { showHomeNotifications = false }
+            )
+        }
+
+        // Exit backup prompt for Google Drive RYH folder
+        if (showExitBackupDialog) {
+            val activeFolder = store.settings.gdriveFolderName.ifBlank { GoogleDriveManager.DEFAULT_FOLDER_NAME }
+            val activePrefix = store.settings.gdriveBackupPrefix.ifBlank { GoogleDriveManager.DEFAULT_BACKUP_PREFIX }
+            AlertDialog(
+                onDismissRequest = { if (!exitBackupBusy) showExitBackupDialog = false },
+                title = { Text("النسخ الاحتياطي قبل الخروج", fontWeight = FontWeight.ExtraBold) },
+                text = {
+                    if (exitBackupBusy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                            Text("جاري رفع النسخة إلى مجلد $activeFolder في Google Drive...")
+                        }
+                    } else {
+                        Text("هل تريد رفع نسخة احتياطية الآن إلى مجلد $activeFolder في Google Drive قبل إغلاق التطبيق؟")
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        enabled = !exitBackupBusy,
+                        onClick = {
+                            exitBackupBusy = true
+                            exitScope.launch {
+                                val token = GoogleDriveManager.requestSilentToken(context, store.settings.gdriveEmail)
+                                if (token.isNullOrBlank()) {
+                                    exitBackupBusy = false
+                                    showExitBackupDialog = false
+                                    settingsPageKey = "gdriveBackup"
+                                    StoreRepository.showToast("يرجى إعادة ربط Google Drive لإتمام الرفع")
+                                } else {
+                                    val devLabel = safeDeviceLabel(context, store.settings.deviceId)
+                                    val res = GoogleDriveManager.uploadDataBackup(
+                                        token = token,
+                                        folderName = activeFolder,
+                                        prefix = activePrefix,
+                                        deviceId = devLabel
+                                    )
+                                    exitBackupBusy = false
+                                    showExitBackupDialog = false
+                                    if (res.isSuccess) {
+                                        activity?.finish()
+                                    } else {
+                                        StoreRepository.showToast(res.exceptionOrNull()?.message ?: "تعذر الرفع إلى Google Drive")
+                                    }
+                                }
+                            }
+                        }
+                    ) {
+                        Text("نسخ وخروج")
+                    }
+                },
+                dismissButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        TextButton(
+                            enabled = !exitBackupBusy,
+                            onClick = { showExitBackupDialog = false }
+                        ) { Text("إلغاء") }
+                        TextButton(
+                            enabled = !exitBackupBusy,
+                            onClick = {
+                                showExitBackupDialog = false
+                                activity?.finish()
+                            }
+                        ) { Text("خروج بدون نسخ") }
+                    }
+                }
+            )
+        }
+
+        // Global activation prompt triggered when the 250-voucher trial limit is reached
+        if (showActivationPrompt) {
+            val s = store.settings
+            val devCode = remember(s.deviceId) {
+                LicenseRepository.resolveDeviceCode(context, s.deviceId)
+            }
+            val usedVouchers = remember(s.trialVoucherCount, store.sales.size, store.operatingExpenses.size) {
+                StoreRepository.currentVoucherCount(store)
+            }
+            val effStatus = s.licenseStatus.ifBlank { if (s.activated) "active" else "trial" }
+            val effMax = if (s.licenseMaxCount > 0) s.licenseMaxCount else StoreRepository.DEFAULT_TRIAL_VOUCHER_LIMIT
+
+            ActivationModalDialog(
+                deviceCode = devCode,
+                status = effStatus,
+                endDateIso = s.licenseEndDate,
+                maxCount = if (effStatus == "active" && s.licenseMaxCount <= 0) 0 else effMax,
+                usedCount = usedVouchers,
+                supportPhone = s.supportPhone.ifBlank { "967773544574" },
+                initialManualKey = s.activationCode,
+                isBusy = promptBusy,
+                statusMessage = promptStatusMessage,
+                statusIsError = promptStatusIsError,
+                onVerifyClick = { enteredKey ->
+                    exitScope.launch {
+                        promptBusy = true
+                        promptStatusMessage = ""
+                        promptStatusIsError = false
+                        try {
+                            if (LicenseRepository.currentUser() == null) {
+                                when (val signRes = LicenseRepository.signInWithGoogle(context)) {
+                                    is GoogleSignInOutcome.Success -> Unit
+                                    is GoogleSignInOutcome.Cancelled -> {
+                                        promptStatusMessage = "تم إلغاء تسجيل الدخول بحساب Google."
+                                        return@launch
+                                    }
+                                    is GoogleSignInOutcome.Error -> {
+                                        promptStatusIsError = true
+                                        promptStatusMessage = signRes.message
+                                        return@launch
+                                    }
+                                }
+                            }
+                            val result = LicenseRepository.verifyOrRegisterLicense(
+                                context = context,
+                                deviceCode = devCode,
+                                manualKey = enteredKey,
+                                usedCount = usedVouchers
+                            )
+                            result.onSuccess { rec ->
+                                val st = rec.effectiveStatus()
+                                promptStatusIsError = st in listOf("blocked", "stopped", "expired")
+                                promptStatusMessage = when (st) {
+                                    "active" -> "تم التفعيل بنجاح ✓"
+                                    "trial" -> "الجهاز لا يزال في الوضع التجريبي ($usedVouchers / ${rec.maxCount})"
+                                    "stopped" -> "هذا الحساب موقوف حالياً"
+                                    "blocked" -> "هذا الجهاز محظور من لوحة التحكم"
+                                    "expired" -> "انتهت صلاحية الاشتراك"
+                                    else -> "تم تحديث حالة الترخيص"
+                                }
+                                if (st == "active") {
+                                    StoreRepository.showToast(promptStatusMessage)
+                                    StoreRepository.dismissActivationPrompt()
+                                }
+                            }.onFailure { err ->
+                                promptStatusIsError = true
+                                promptStatusMessage = err.message ?: "تعذر التحقق من الترخيص"
+                            }
+                        } finally {
+                            promptBusy = false
+                        }
+                    }
+                },
+                onDismiss = {
+                    promptStatusMessage = ""
+                    promptStatusIsError = false
+                    StoreRepository.dismissActivationPrompt()
+                }
             )
         }
 
@@ -945,6 +1351,7 @@ fun SidebarItemRow(
     onCloseDrawer: () -> Unit,
     isSubItem: Boolean = false
 ) {
+    val context = LocalContext.current
     val active = entry.route != null && currentPage == entry.route
     Row(
         modifier = Modifier
@@ -957,6 +1364,10 @@ fun SidebarItemRow(
                     }
                     entry.route != null -> {
                         navigate(entry.route)
+                    }
+                    entry.settingsKey == "contact" -> {
+                        onCloseDrawer()
+                        AndroidActions.openWhatsApp(context, "967773544574", "مرحباً، أحتاج تواصل بخصوص تطبيق الإداري الشامل للقات")
                     }
                     entry.settingsKey != null -> {
                         onOpenSettingsPage(entry.settingsKey)

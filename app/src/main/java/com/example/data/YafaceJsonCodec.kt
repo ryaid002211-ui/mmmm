@@ -298,7 +298,16 @@ object YafaceJsonCodec {
         })
         put("trashItems", JSONArray().apply {
             store.trashItems.forEach { t ->
-                put(JSONObject().put("id", t.id).put("date", t.date).put("kind", t.kind).put("title", t.title))
+                put(
+                    JSONObject()
+                        .put("id", t.id)
+                        .put("date", t.date)
+                        .put("kind", t.kind)
+                        .put("title", t.title)
+                        .put("section", t.section)
+                        .put("details", t.details)
+                        .put("payload", t.payload)
+                )
             }
         })
         put("dailySellerTypes", JSONArray().apply {
@@ -642,7 +651,6 @@ object YafaceJsonCodec {
                 add(ExpenseAccount(id, name, cleanFixed))
             }
             if (isEmpty()) addAll(seed.expenseAccounts)
-            if (none { it.fixed == "fx" }) add(ExpenseAccount(900001L, "حساب تنقيص من حسابات الرعيه", "fx"))
             if (none { it.fixed == "expired" }) add(ExpenseAccount(900002L, "بضايع انتهت الصلاحية", "expired"))
         }
         val expenseInvoices = mutableListOf<ExpenseInvoice>().apply {
@@ -690,7 +698,17 @@ object YafaceJsonCodec {
             val arr = obj.optJSONArray("trashItems")
             if (arr != null) for (i in 0 until arr.length()) {
                 val t = arr.optJSONObject(i) ?: continue
-                add(TrashEntry(t.optLong("id"), t.optString("date"), t.optString("kind"), t.optString("title")))
+                add(
+                    TrashEntry(
+                        id = t.optLong("id"),
+                        date = t.optString("date"),
+                        kind = t.optString("kind"),
+                        title = t.optString("title"),
+                        section = t.optString("section", ""),
+                        details = t.optString("details", ""),
+                        payload = t.optString("payload", "")
+                    )
+                )
             }
         }
         val dailySellerTypes = mutableListOf<DailySellerType>().apply {
@@ -889,6 +907,7 @@ object YafaceJsonCodec {
         put("privateAccountsWhatsApp", s.privateAccountsWhatsApp)
         put("accountFoldersEnabled", s.accountFoldersEnabled)
         put("defaultFoldersSeeded", s.defaultFoldersSeeded)
+        put("roleSpecificFoldersMigrated", s.roleSpecificFoldersMigrated)
         put("defaultCurrenciesSeeded", s.defaultCurrenciesSeeded)
         put("defaultQatTypesSeeded", s.defaultQatTypesSeeded)
         put("defaultQatItemNamesSeeded", s.defaultQatItemNamesSeeded)
@@ -896,6 +915,7 @@ object YafaceJsonCodec {
             s.hiddenQatTypes.forEach { put(it) }
         })
         put("defaultCustomerCurrencyNewMigrated", s.defaultCustomerCurrencyNewMigrated)
+        put("readexDefaultMigrated", s.readexDefaultMigrated)
         put("setupWizardCompleted", s.setupWizardCompleted)
         put("dailySellersSetupCompleted", s.dailySellersSetupCompleted)
         put("appLockEnabled", s.appLockEnabled)
@@ -912,6 +932,7 @@ object YafaceJsonCodec {
         put("gdriveEmail", s.gdriveEmail)
         put("gdriveFolderName", s.gdriveFolderName)
         put("gdriveBackupPrefix", s.gdriveBackupPrefix)
+        put("gdriveRyhMigrationDone", s.gdriveRyhMigrationDone)
         put("gdriveDataEnabled", s.gdriveDataEnabled)
         put("gdriveSchedule", s.gdriveSchedule)
         put("gdriveDataTimeHour", s.gdriveDataTimeHour)
@@ -941,6 +962,13 @@ object YafaceJsonCodec {
         put("activated", s.activated)
         put("activationCode", s.activationCode)
         put("deviceId", s.deviceId)
+        put("licenseStatus", s.licenseStatus)
+        put("licenseStartDate", s.licenseStartDate)
+        put("licenseEndDate", s.licenseEndDate)
+        put("licenseMaxCount", s.licenseMaxCount)
+        put("licenseLastCheckedAt", s.licenseLastCheckedAt)
+        put("licenseOwnerName", s.licenseOwnerName)
+        put("trialVoucherCount", s.trialVoucherCount)
         put("docDesign", encodeDocDesign(s.docDesign))
     }
 
@@ -974,7 +1002,7 @@ object YafaceJsonCodec {
         shadows = o.optBoolean("shadows", true),
         darkMode = o.optBoolean("darkMode", false),
         compactUi = o.optBoolean("compactUi", false),
-        fontFamily = o.optString("fontFamily", "cairo"),
+        fontFamily = o.optString("fontFamily", "readex"),
         fontWeight = o.optString("fontWeight", "normal"),
         waPhone = o.optString("waPhone"),
         sendInvoiceWhatsApp = o.optBoolean("sendInvoiceWhatsApp", true),
@@ -992,6 +1020,7 @@ object YafaceJsonCodec {
         privateAccountsWhatsApp = o.optBoolean("privateAccountsWhatsApp", true),
         accountFoldersEnabled = o.optBoolean("accountFoldersEnabled", false),
         defaultFoldersSeeded = o.optBoolean("defaultFoldersSeeded", false),
+        roleSpecificFoldersMigrated = o.optBoolean("roleSpecificFoldersMigrated", false),
         defaultCurrenciesSeeded = o.optBoolean("defaultCurrenciesSeeded", false),
         defaultQatTypesSeeded = o.optBoolean("defaultQatTypesSeeded", false),
         defaultQatItemNamesSeeded = o.optBoolean("defaultQatItemNamesSeeded", false),
@@ -1005,6 +1034,7 @@ object YafaceJsonCodec {
             }
         },
         defaultCustomerCurrencyNewMigrated = o.optBoolean("defaultCustomerCurrencyNewMigrated", false),
+        readexDefaultMigrated = o.optBoolean("readexDefaultMigrated", false),
         setupWizardCompleted = o.optBoolean("setupWizardCompleted", false),
         dailySellersSetupCompleted = o.optBoolean("dailySellersSetupCompleted", false),
         appLockEnabled = o.optBoolean("appLockEnabled", false),
@@ -1019,8 +1049,9 @@ object YafaceJsonCodec {
         profitAlerts = o.optBoolean("profitAlerts", true),
         gdriveConnected = o.optBoolean("gdriveConnected", false),
         gdriveEmail = o.optString("gdriveEmail"),
-        gdriveFolderName = o.optString("gdriveFolderName", "RYD1").ifBlank { "RYD1" },
-        gdriveBackupPrefix = o.optString("gdriveBackupPrefix", "SmartAdmin").ifBlank { "SmartAdmin" },
+        gdriveFolderName = o.optString("gdriveFolderName", "RYH").ifBlank { "RYH" },
+        gdriveBackupPrefix = o.optString("gdriveBackupPrefix", "RYH").ifBlank { "RYH" },
+        gdriveRyhMigrationDone = o.optBoolean("gdriveRyhMigrationDone", false),
         gdriveDataEnabled = o.optBoolean("gdriveDataEnabled", false),
         gdriveSchedule = o.optString("gdriveSchedule", "6h").ifBlank { "6h" },
         gdriveDataTimeHour = o.optInt("gdriveDataTimeHour", 23),
@@ -1050,6 +1081,13 @@ object YafaceJsonCodec {
         activated = o.optBoolean("activated", false),
         activationCode = o.optString("activationCode"),
         deviceId = o.optString("deviceId"),
+        licenseStatus = o.optString("licenseStatus", if (o.optBoolean("activated", false)) "active" else "trial").ifBlank { "trial" },
+        licenseStartDate = o.optString("licenseStartDate"),
+        licenseEndDate = o.optString("licenseEndDate"),
+        licenseMaxCount = o.optInt("licenseMaxCount", 250),
+        licenseLastCheckedAt = o.optString("licenseLastCheckedAt"),
+        licenseOwnerName = o.optString("licenseOwnerName"),
+        trialVoucherCount = o.optInt("trialVoucherCount", 0).coerceAtLeast(0),
         docDesign = o.optJSONObject("docDesign")?.let { decodeDocDesign(it) } ?: DocumentDesignSettings(
             showPrintDate = o.optBoolean("printDate", true),
             showPrintTime = o.optBoolean("printTime", true)
@@ -1300,7 +1338,7 @@ object YafaceJsonCodec {
 
         }
 
-    private fun encodeAccounts(list: List<Account>): JSONArray = JSONArray().apply {
+    internal fun encodeAccounts(list: List<Account>): JSONArray = JSONArray().apply {
         list.forEach { a ->
             put(JSONObject().apply {
                 put("id", a.id)
@@ -1375,7 +1413,7 @@ object YafaceJsonCodec {
         }
     }
 
-    private fun decodeAccounts(arr: JSONArray?, defaultFolderId: String): MutableList<Account> =
+    internal fun decodeAccounts(arr: JSONArray?, defaultFolderId: String): MutableList<Account> =
         mutableListOf<Account>().apply {
             if (arr != null) for (i in 0 until arr.length()) {
                 val a = arr.optJSONObject(i) ?: continue

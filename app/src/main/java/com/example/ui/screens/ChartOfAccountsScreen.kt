@@ -178,15 +178,12 @@ internal fun computeChartOfAccountsSnapshot(store: YafaceStore): ChartOfAccounts
     val rentCur = StoreRepository.accountKindCurrency(store, "rentOwner")
     val expCur = StoreRepository.accountKindCurrency(store, "expenseOwner")
     val profitCur = StoreRepository.accountKindCurrency(store, "profitPartner")
-    val fxCur = StoreRepository.purchaseCurrency(store)
 
     val supplierProfits = store.profitPartners.filter { it.partnerRole == "supplier" }
     val sellerProfits = store.profitPartners.filter { it.partnerRole == "seller" }
     val unassignedProfits = store.profitPartners.filter {
         it.partnerRole != "supplier" && it.partnerRole != "seller"
     }
-
-    val fxAmounts = store.cash.filter { it.type.startsWith("فارق صرف") }.map { it.amount }
 
     val southBoxes = store.cashboxes.filter { it.scope == "south" }
     val northBoxes = store.cashboxes.filter { it.scope == "main" }
@@ -195,7 +192,7 @@ internal fun computeChartOfAccountsSnapshot(store: YafaceStore): ChartOfAccounts
         add(
             summarizeAccounts(
                 key = "suppliers",
-                title = "حسابات الموردين",
+                title = "حسابات الرعية",
                 currency = supCur,
                 balances = store.suppliers.map { it.balance },
                 route = "suppliers"
@@ -231,7 +228,7 @@ internal fun computeChartOfAccountsSnapshot(store: YafaceStore): ChartOfAccounts
         add(
             summarizeAccounts(
                 key = "profitSupplier",
-                title = "حسابات الارباح قسم المورد",
+                title = "حسابات الارباح قسم الرعية",
                 currency = profitCur,
                 balances = supplierProfits.map { it.balance },
                 route = "profitAccounts"
@@ -257,15 +254,6 @@ internal fun computeChartOfAccountsSnapshot(store: YafaceStore): ChartOfAccounts
                 )
             )
         }
-        add(
-            summarizeAccounts(
-                key = "fxAccounts",
-                title = "حساب التنقيص من حسابات الرعيه",
-                currency = fxCur,
-                balances = fxAmounts,
-                route = "fxAccounts"
-            )
-        )
         add(
             summarizeAccounts(
                 key = "cashboxesSouth",

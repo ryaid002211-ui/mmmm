@@ -52,9 +52,19 @@ object PrintHtmlTemplates {
         return StoreRepository.fmt(value) + if (label.isNotEmpty()) " $label" else ""
     }
 
+    private fun printAmount3(value: Double, currencyName: String): String {
+        val label = printCurrencyName(currencyName)
+        return StoreRepository.fmt3(value) + if (label.isNotEmpty()) " $label" else ""
+    }
+
     fun fmtMoney(store: YafaceStore, value: Double): String {
         val cur = store.settings.currency.ifBlank { "يمني قديم" }
         return printAmount(value, cur)
+    }
+
+    fun fmtMoney3(store: YafaceStore, value: Double): String {
+        val cur = store.settings.currency.ifBlank { "يمني قديم" }
+        return printAmount3(value, cur)
     }
 
     fun fmtMoneyWithCur(value: Double, currencyName: String, rate: Double): String {
@@ -319,6 +329,8 @@ body{font-family:$fontFam;background:#fff;color:$generalColor;font-size:${fsPx}p
 .summary{display:flex;justify-content:space-between;gap:10px;border:1px solid $borderColor;padding:8px;margin-top:9px;font-weight:900;color:$blueColor}
 .print-footer{display:flex;justify-content:space-between;border-top:1px solid #777;margin-top:18px;padding-top:7px;color:#555}
 .account-print-table .out,.amt-red{color:$redColor!important}
+.account-print-table .in,.amt-green{color:#16804a!important}
+${if (hfStyle == "filled") ".print-table thead th.in,.print-table thead th.out{color:$thTextColor!important}" else ""}
 @media print{button,.actions{display:none!important}}
 $extraCss
 </style></head><body><div class="page-wrap">$watermarkHtml<div class="content-wrap">$headerHtml<div class="doc-title">${escapeHtml(title)}</div>$metaHtml$body$noteHtml$signStampHtml$labelsRowHtml$footerHtml</div></div></body></html>"""
@@ -359,8 +371,8 @@ ${if (d.showRemainingBalance) """<tr><th>الرصيد المتبقي</th><td col
 <table class="print-table">
 <thead><tr><th>التاريخ</th><th>البيان</th><th>${escapeHtml(d.creditWord)}</th><th>${escapeHtml(d.debitWord)}</th><th>الرصيد</th></tr></thead>
 <tbody>
-<tr><td>${escapeHtml(todayIso())}</td><td style="text-align:right">مبيعات نقدية</td><td>15,000</td><td>—</td><td>15,000</td></tr>
-<tr><td>${escapeHtml(todayIso())}</td><td style="text-align:right">سند قبض</td><td>—</td><td class="amt-red">5,000</td><td>10,000</td></tr>
+<tr><td>${escapeHtml(todayIso())}</td><td style="text-align:right">مبيعات نقدية</td><td class="amt-green" style="font-weight:800">15,000</td><td>—</td><td class="amt-green" style="font-weight:800">15,000</td></tr>
+<tr><td>${escapeHtml(todayIso())}</td><td style="text-align:right">سند قبض</td><td>—</td><td class="amt-red" style="font-weight:800">5,000</td><td class="amt-green" style="font-weight:800">10,000</td></tr>
 </tbody>
 </table>
 """.trimIndent()
@@ -387,7 +399,9 @@ ${if (d.showRemainingBalance) """<tr><th>الرصيد المتبقي</th><td col
         transactions: List<AccountTxn> = account.transactions,
         currencyName: String = store.settings.currency.ifBlank { "العملة المحلية" },
         currencyRate: Double = 1.0,
-        title: String = "كشف حساب"
+        title: String = "كشف حساب",
+        isSupplierAccount: Boolean = false,
+        accountKind: String = if (isSupplierAccount) "supplier" else ""
     ): String {
         val showNote = store.settings.printAccountNote
         val r = if (currencyRate > 0.0) currencyRate else 1.0
@@ -398,16 +412,39 @@ ${if (d.showRemainingBalance) """<tr><th>الرصيد المتبقي</th><td col
         val remainingOut = if (bal < 0.0) abs(bal) else 0.0
         val remainingIn = if (bal > 0.0) bal else 0.0
 
+        val allNet = round2(account.transactions.sumOf { it.debit - it.credit })
+        val openingBal = round2(account.balance - allNet)
+        val runningBalances = java.util.IdentityHashMap<AccountTxn, Double>().apply {
+            var run = openingBal
+            account.transactions
+                .withIndex()
+                .sortedWith(compareBy({ it.value.date }, { it.index }))
+                .forEach { (_, txn) ->
+                    run = round2(run + txn.debit - txn.credit)
+                    put(txn, run)
+                }
+        }
+
         val rowsHtml = if (transactions.isEmpty()) {
             """<tr><td colspan="5" class="empty">لا توجد حركات</td></tr>"""
         } else {
             transactions.joinToString("") { t ->
-                val mainStmt = if (showNote) t.note.ifBlank { t.ref.ifBlank { t.type.ifBlank { "—" } } } else t.type.ifBlank { "—" }
-                val subType = if (showNote && t.type.isNotBlank() && t.note.isNotBlank()) "<small>${escapeHtml(t.type)}</small>" else ""
+                val resolvedNote = if (accountKind == "supplier" || accountKind == "rentOwner") {
+                    StoreRepository.resolveAccountTxnNote(store, accountKind, account.id, t)
+                } else {
+                    t.note.ifBlank { t.ref.ifBlank { t.type.ifBlank { "—" } } }
+                }
+                val mainStmt = if (showNote) resolvedNote else t.type.ifBlank { "—" }
+                val subType = if (showNote && t.type.isNotBlank() && resolvedNote.isNotBlank() && resolvedNote != "—") "<small>${escapeHtml(t.type)}</small>" else ""
                 val dStr = if (t.debit != 0.0) moneyCur(t.debit) else ""
                 val cStr = if (t.credit != 0.0) moneyCur(t.credit) else ""
-                val bClass = if (t.balance >= 0.0) "in" else "out"
-                """<tr><td>${escapeHtml(t.date)}</td><td class="statement">${escapeHtml(mainStmt)}$subType</td><td class="in">$dStr</td><td class="out">$cStr</td><td class="balance $bClass">${moneyCur(t.balance)}</td></tr>"""
+                val rowBal = runningBalances[t] ?: t.balance
+                val bClass = when {
+                    rowBal > 0.0 -> "in"
+                    rowBal < 0.0 -> "out"
+                    else -> ""
+                }
+                """<tr><td>${escapeHtml(t.date)}</td><td class="statement">${escapeHtml(mainStmt)}$subType</td><td class="in">$dStr</td><td class="out">$cStr</td><td class="balance $bClass">${moneyCur(rowBal)}</td></tr>"""
             }
         }
 
@@ -416,6 +453,11 @@ ${if (d.showRemainingBalance) """<tr><th>الرصيد المتبقي</th><td col
             """<div class="meta-line" style="margin-top:8px;font-weight:700;color:#178148">✓ تم استخراج مصادقة الحساب وتطابق الرصيد بتاريخ ${escapeHtml(dateValSlash(todayIso()))}</div>"""
         } else ""
 
+        val balClass = when {
+            bal > 0.0 -> "in"
+            bal < 0.0 -> "out"
+            else -> ""
+        }
         val creditLbl = escapeHtml(store.settings.docDesign.creditWord.ifBlank { "لكم" })
         val debitLbl = escapeHtml(store.settings.docDesign.debitWord.ifBlank { "عليكم" })
         val body = """
@@ -424,11 +466,11 @@ ${if (d.showRemainingBalance) """<tr><th>الرصيد المتبقي</th><td col
 <thead><tr><th>التاريخ</th><th>البيان</th><th class="in">$creditLbl</th><th class="out">$debitLbl</th><th>الرصيد</th></tr></thead>
 <tbody>$rowsHtml</tbody>
 <tfoot>
-<tr class="account-total"><th colspan="2">الإجمالي</th><th>${moneyCur(debit)}</th><th>${moneyCur(credit)}</th><th>${moneyCur(bal)}</th></tr>
-<tr class="account-remaining"><th colspan="2">الباقي</th><th>${moneyCur(remainingIn)}</th><th>${moneyCur(remainingOut)}</th><th>${moneyCur(bal)}</th></tr>
+<tr class="account-total"><th colspan="2">الإجمالي</th><th class="in">${moneyCur(debit)}</th><th class="out">${moneyCur(credit)}</th><th class="$balClass">${moneyCur(bal)}</th></tr>
+<tr class="account-remaining"><th colspan="2">الباقي</th><th class="in">${moneyCur(remainingIn)}</th><th class="out">${moneyCur(remainingOut)}</th><th class="$balClass">${moneyCur(bal)}</th></tr>
 </tfoot>
 </table>
-<div class="account-balance-box">الرصيد ${if (bal >= 0.0) creditLbl else debitLbl}: ${moneyCur(abs(bal))} (${escapeHtml(currencyName.trim())})</div>
+<div class="account-balance-box $balClass">الرصيد ${if (bal >= 0.0) creditLbl else debitLbl}: ${moneyCur(abs(bal))} (${escapeHtml(currencyName.trim())})</div>
 $verifiedPart
 """.trimIndent()
 
@@ -446,6 +488,8 @@ $verifiedPart
 .account-print-table .balance{font-weight:800}
 .account-print-table tfoot th{background:#f1f3f6;color:#111}
 .account-balance-box{margin-top:6px;padding:10px;border:1px solid #8996a8;border-radius:10px;text-align:center;font-size:16px;font-weight:900;box-shadow:0 2px 5px rgba(0,0,0,.07)}
+.account-balance-box.in{color:#16804a!important}
+.account-balance-box.out{color:#cf3434!important}
 .account-print-table tr{page-break-inside:avoid}
 """.trimIndent()
 
@@ -462,17 +506,37 @@ $verifiedPart
         amountText: String,
         noteText: String,
         dateText: String,
-        balanceAfterText: String
+        balanceAfterText: String,
+        isForYou: Boolean? = null,
+        balanceAfterValue: Double? = null
     ): String {
+        val resolvedIsForYou = isForYou ?: when {
+            typeLabel.contains("لكم") -> true
+            typeLabel.contains("عليكم") -> false
+            else -> null
+        }
+        val amtCls = when (resolvedIsForYou) {
+            true -> "amt-green"
+            false -> "amt-red"
+            null -> ""
+        }
+        val balCls = when {
+            balanceAfterValue != null && balanceAfterValue > 0.0 -> "amt-green"
+            balanceAfterValue != null && balanceAfterValue < 0.0 -> "amt-red"
+            balanceAfterValue == null && balanceAfterText.trim().startsWith("-") -> "amt-red"
+            balanceAfterValue == null && balanceAfterText.contains("عليكم") -> "amt-red"
+            balanceAfterValue == null && balanceAfterText.contains("لكم") -> "amt-green"
+            else -> ""
+        }
         val body = """
 <div class="account-print-name">${escapeHtml(accountName)}</div>
 <table class="print-table voucher-table">
 <tbody>
-<tr><td class="lbl">النوع</td><td>${escapeHtml(typeLabel)}</td></tr>
-<tr><td class="lbl">المبلغ</td><td><strong>${escapeHtml(amountText)}</strong></td></tr>
-<tr><td class="lbl">البيان</td><td>${escapeHtml(noteText.ifBlank { "—" })}</td></tr>
+<tr><td class="lbl">النوع</td><td class="$amtCls"><strong>${escapeHtml(typeLabel)}</strong></td></tr>
+<tr><td class="lbl">المبلغ</td><td class="$amtCls"><strong>${escapeHtml(amountText)}</strong></td></tr>
+<tr><td class="lbl">البيان</td><td style="white-space:pre-line">${escapeHtml(noteText.ifBlank { "—" })}</td></tr>
 <tr><td class="lbl">التاريخ</td><td>${escapeHtml(dateText.ifBlank { "—" })}</td></tr>
-<tr><td class="lbl">الرصيد بعد المعاملة</td><td><strong>${escapeHtml(balanceAfterText)}</strong></td></tr>
+<tr><td class="lbl">الرصيد بعد المعاملة</td><td class="$balCls"><strong>${escapeHtml(balanceAfterText)}</strong></td></tr>
 </tbody>
 </table>
 """.trimIndent()
@@ -602,7 +666,12 @@ $verifiedPart
                         ref.takeIf { it.isNotBlank() }
                     ).joinToString(" — ").ifBlank { "—" }
 
-                    """<tr><td>${escapeHtml(t.date.ifBlank { "—" })}</td><td>${escapeHtml(t.type.ifBlank { dir })}</td><td class="in">$currencyIn</td><td class="out">$currencyOut</td><td>${fmtQty(rate)}</td><td class="in">$valueIn</td><td class="out">$valueOut</td><td class="balance">${fmtQty(x.balance)} ${escapeHtml(cur)}</td><td class="statement">${escapeHtml(detail)}</td></tr>"""
+                    val rowBalCls = when {
+                        x.balance > 0.0 -> "in"
+                        x.balance < 0.0 -> "out"
+                        else -> ""
+                    }
+                    """<tr><td>${escapeHtml(t.date.ifBlank { "—" })}</td><td>${escapeHtml(t.type.ifBlank { dir })}</td><td class="in">$currencyIn</td><td class="out">$currencyOut</td><td>${fmtQty(rate)}</td><td class="in">$valueIn</td><td class="out">$valueOut</td><td class="balance $rowBalCls">${fmtQty(x.balance)} ${escapeHtml(cur)}</td><td class="statement">${escapeHtml(detail)}</td></tr>"""
                 }
             }
 
@@ -610,8 +679,13 @@ $verifiedPart
             currencyTotals.add(CurrencySummary(cur, totalIn, totalOut, totalValueIn, totalValueOut, balance))
             val curLbl = printCurrencyName(cur).ifEmpty { cur }
             val baseLbl = printCurrencyName(base).ifEmpty { base }
+            val balSumCls = when {
+                balance > 0.0 -> "amt-green"
+                balance < 0.0 -> "amt-red"
+                else -> ""
+            }
 
-            val summary = """<div class="cr-summary"><span>الإجمالي لكم: ${fmtQty(totalIn)} ${escapeHtml(curLbl)}　 |　 بعد الصرف: ${fmtQty(totalValueIn)} ${escapeHtml(baseLbl)}</span><span>الإجمالي عليكم: ${fmtQty(totalOut)} ${escapeHtml(curLbl)}　 |　 بعد الصرف: ${fmtQty(totalValueOut)} ${escapeHtml(baseLbl)}</span><b>صافي/رصيد العملة: ${fmtQty(balance)} ${escapeHtml(curLbl)}</b></div>"""
+            val summary = """<div class="cr-summary"><span class="amt-green">الإجمالي لكم: ${fmtQty(totalIn)} ${escapeHtml(curLbl)}　 |　 بعد الصرف: ${fmtQty(totalValueIn)} ${escapeHtml(baseLbl)}</span><span class="amt-red">الإجمالي عليكم: ${fmtQty(totalOut)} ${escapeHtml(curLbl)}　 |　 بعد الصرف: ${fmtQty(totalValueOut)} ${escapeHtml(baseLbl)}</span><b class="$balSumCls">صافي/رصيد العملة: ${fmtQty(balance)} ${escapeHtml(curLbl)}</b></div>"""
 
             """<section class="currency-report"><h2>كشف العملة: ${escapeHtml(curLbl)}</h2><div class="cr-meta">الصندوق: ${escapeHtml(box.name)}　|　 الفترة: من ${dateValSlash(fromDate)} إلى ${dateValSlash(toDate)}</div><table class="print-table currency-table"><thead><tr><th rowspan="2">التاريخ</th><th rowspan="2">نوع السند</th><th colspan="2">مبلغ العملة</th><th rowspan="2">سعر الصرف</th><th colspan="2">القيمة بعد الصرف (${escapeHtml(baseLbl)})</th><th rowspan="2">الرصيد (${escapeHtml(curLbl)})</th><th rowspan="2">البيان</th></tr><tr><th class="in">لكم</th><th class="out">عليكم</th><th class="in">لكم</th><th class="out">عليكم</th></tr></thead><tbody>$rowsHtml</tbody></table>$summary</section>"""
         }
@@ -622,7 +696,12 @@ $verifiedPart
         } else {
             currencyTotals.joinToString("") { x ->
                 val xLbl = printCurrencyName(x.cur).ifEmpty { x.cur }
-                """<tr><td>${escapeHtml(xLbl)}</td><td class="in">${fmtQty(x.totalIn)}</td><td class="out">${fmtQty(x.totalOut)}</td><td>${fmtQty(x.totalValueIn)} ${escapeHtml(baseLblSummary)}</td><td>${fmtQty(x.totalValueOut)} ${escapeHtml(baseLblSummary)}</td><td class="balance">${fmtQty(x.balance)} ${escapeHtml(xLbl)}</td></tr>"""
+                val sumBalCls = when {
+                    x.balance > 0.0 -> "in"
+                    x.balance < 0.0 -> "out"
+                    else -> ""
+                }
+                """<tr><td>${escapeHtml(xLbl)}</td><td class="in">${fmtQty(x.totalIn)}</td><td class="out">${fmtQty(x.totalOut)}</td><td class="in">${fmtQty(x.totalValueIn)} ${escapeHtml(baseLblSummary)}</td><td class="out">${fmtQty(x.totalValueOut)} ${escapeHtml(baseLblSummary)}</td><td class="balance $sumBalCls">${fmtQty(x.balance)} ${escapeHtml(xLbl)}</td></tr>"""
             }
         }
 
@@ -638,9 +717,11 @@ $verifiedPart
 .currency-table{table-layout:fixed;font-size:9px}
 .currency-table th,.currency-table td{padding:4px 2px;font-size:9px;overflow-wrap:anywhere}
 .currency-table th{background:#e8edf5}
-.currency-table .in{color:#178148;font-weight:800}
-.currency-table .out{color:#c73535;font-weight:800}
-.currency-table .balance{color:#178148;font-weight:800}
+.currency-table .in{color:#178148!important;font-weight:800}
+.currency-table .out{color:#c73535!important;font-weight:800}
+.currency-table .balance{font-weight:800}
+.currency-table .balance.in{color:#178148!important}
+.currency-table .balance.out{color:#c73535!important}
 .currency-table .statement{text-align:right}
 .currency-table thead tr:first-child th:nth-child(1){width:9%}
 .currency-table thead tr:first-child th:nth-child(2){width:12%}
@@ -653,8 +734,9 @@ $verifiedPart
 .currency-summary-report{page-break-before:always;break-before:page}
 .currency-summary-report h2{text-align:center}
 .currency-summary-table th,.currency-summary-table td{font-size:10px;padding:7px 4px}
-.currency-summary-table .in,.currency-summary-table .balance{color:#178148;font-weight:800}
-.currency-summary-table .out{color:#c73535;font-weight:800}
+.currency-summary-table .in,.currency-summary-table .balance.in{color:#178148!important;font-weight:800}
+.currency-summary-table .out,.currency-summary-table .balance.out{color:#c73535!important;font-weight:800}
+.currency-summary-table .balance{font-weight:800}
 @media print{.currency-report{page-break-after:always;break-after:page}.currency-report:last-child{page-break-after:auto;break-after:auto}}
 """.trimIndent()
 
@@ -716,7 +798,7 @@ $verifiedPart
                 val rowTotal = (buyUnit + lineShare) * n
                 distQtySum += n
                 distTotalSum += rowTotal
-                """<tr><td>${escapeHtml(line.name)}</td><td>${escapeHtml(s.customer.ifBlank { "—" })}</td><td>${fmtQty(n)}</td><td>${escapeHtml(fmtMoney(store, buyUnit))}</td><td>${escapeHtml(fmtMoney(store, lineShare))}</td><td>${escapeHtml(fmtMoney(store, rowTotal))}</td></tr>"""
+                """<tr><td>${escapeHtml(line.name)}</td><td>${escapeHtml(s.customer.ifBlank { "—" })}</td><td>${fmtQty(n)}</td><td>${escapeHtml(fmtMoney(store, buyUnit))}</td><td>${escapeHtml(fmtMoney3(store, lineShare))}</td><td>${escapeHtml(fmtMoney(store, rowTotal))}</td></tr>"""
             }
         }
         val distRowsHtml = if (distLines.isEmpty()) {
@@ -737,7 +819,7 @@ $verifiedPart
 <thead><tr><th>التاريخ</th><th>حساب المخروجات</th><th>نوع المصروف</th><th>البيان</th><th>المبلغ</th></tr></thead>
 <tbody>$expRows</tbody>
 </table>
-<div class="day-total"><span>إجمالي مخروجات اليوم (خرج الحبة المحتسبة 1: ${escapeHtml(fmtMoney(store, sharePerUnit))})</span><b>${escapeHtml(fmtMoney(store, expTotal))}</b></div>
+<div class="day-total"><span>إجمالي مخروجات اليوم (خرج الحبة المحتسبة 1: ${escapeHtml(fmtMoney3(store, sharePerUnit))})</span><b>${escapeHtml(fmtMoney(store, expTotal))}</b></div>
 
 <h3 class="sec-h">توزيع اليوم</h3>
 <table class="print-table day-t">
@@ -771,9 +853,9 @@ $verifiedPart
         } else {
             items.joinToString("") { (name, farmer, vals) ->
                 val (qty, cost, share) = vals
-                val shareR = (share * 100.0).roundToLong() / 100.0
-                val totalR = ((cost + share) * 100.0).roundToLong() / 100.0
-                """<tr><td>${escapeHtml(name)}</td><td>${escapeHtml(farmer)}</td><td>${fmtQty(qty)}</td><td>${fmtQty(cost)}</td><td>${fmtQty(shareR)}</td><td>${fmtQty(totalR)}</td></tr>"""
+                val shareR = round3(share)
+                val totalR = round3(cost + share)
+                """<tr><td>${escapeHtml(name)}</td><td>${escapeHtml(farmer)}</td><td>${fmtQty(qty)}</td><td>${fmtQty(cost)}</td><td>${StoreRepository.fmt3(shareR)}</td><td>${StoreRepository.fmt3(totalR)}</td></tr>"""
             }
         }
         val body = """
@@ -787,5 +869,65 @@ $verifiedPart
 .wh-t td{border:1px solid #aaa;padding:7px;text-align:right}
 """.trimIndent()
         return yafacePrintShell("أصناف اليوم: $dayTitle", body, store.settings, css)
+    }
+
+    fun buildAccountsSummaryHtml(
+        store: YafaceStore,
+        title: String,
+        rows: List<Pair<Account, Double>>,
+        currencyName: String,
+        currencyRate: Double,
+        dateLabel: String = ""
+    ): String {
+        val rate = if (currencyRate > 0.0) currencyRate else 1.0
+        val fmt: (Double) -> String = { v -> StoreRepository.fmtAmount(v / rate, currencyName) }
+        val sumForYou = round2(rows.sumOf { if (it.second > 0.0) it.second else 0.0 })
+        val sumOnYou = round2(rows.sumOf { if (it.second < 0.0) -it.second else 0.0 })
+        val net = round2(sumForYou - sumOnYou)
+        val rowsHtml = if (rows.isEmpty()) {
+            """<tr><td colspan="5" style="text-align:center">لا توجد حسابات</td></tr>"""
+        } else {
+            rows.mapIndexed { idx, (acc, bal) ->
+                val cls = when {
+                    bal > 0.0 -> "amt-green"
+                    bal < 0.0 -> "amt-red"
+                    else -> ""
+                }
+                val status = when {
+                    bal > 0.0 -> "له"
+                    bal < 0.0 -> "عليه"
+                    else -> "متزن"
+                }
+                """<tr>
+<td>${idx + 1}</td>
+<td>${escapeHtml(acc.name)}</td>
+<td>${escapeHtml(acc.phone.ifBlank { "—" })}</td>
+<td class="$cls">$status</td>
+<td class="$cls">${fmt(kotlin.math.abs(bal))}</td>
+</tr>""".trimIndent()
+            }.joinToString("")
+        }
+        val netCls = if (net > 0.0) "amt-green" else if (net < 0.0) "amt-red" else ""
+        val netLabel = if (net > 0.0) "له" else if (net < 0.0) "عليه" else "متزن"
+        val meta = if (dateLabel.isNotBlank()) """<div class="acc-meta">الفترة: ${escapeHtml(dateLabel)} | العملة: ${escapeHtml(currencyName)}</div>""" else """<div class="acc-meta">العملة: ${escapeHtml(currencyName)}</div>"""
+        val body = """
+$meta
+<table class="print-table acc-sum-t">
+<thead><tr><th>#</th><th>اسم الحساب</th><th>الهاتف</th><th>الحالة</th><th>الرصيد</th></tr></thead>
+<tbody>$rowsHtml</tbody>
+</table>
+<div class="acc-sum-totals">
+<span>عليه: <b class="amt-red">${fmt(sumOnYou)}</b></span>
+<span>له: <b class="amt-green">${fmt(sumForYou)}</b></span>
+<span>الرصيد ($netLabel): <b class="$netCls">${fmt(kotlin.math.abs(net))}</b></span>
+</div>
+""".trimIndent()
+        val css = """
+.acc-meta{font-size:12px;color:#334155;margin-bottom:8px;font-weight:700}
+.acc-sum-t th{background:#0f3d7a;color:#fff;border:1px solid #cbd5e1;padding:7px;text-align:right;font-size:12px}
+.acc-sum-t td{border:1px solid #cbd5e1;padding:7px;text-align:right;font-size:12px}
+.acc-sum-totals{display:flex;justify-content:space-around;border:1px solid #94a3b8;background:#f8fafc;padding:8px 10px;border-radius:4px;margin-top:10px;font-size:12px;font-weight:800}
+""".trimIndent()
+        return yafacePrintShell(title, body, store.settings, css)
     }
 }

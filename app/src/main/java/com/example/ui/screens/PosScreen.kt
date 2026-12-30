@@ -2,8 +2,10 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -29,6 +31,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.*
 import com.example.ui.DayGroupAndDaySelector
 import com.example.ui.EmptyPlaceholder
+import com.example.ui.LongPressSheetDialog
+import com.example.ui.LpSheetItem
 import com.example.ui.YafaceDropdown
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.RedDanger
@@ -36,10 +40,13 @@ import kotlin.math.max
 
 data class PosCartEntry(val itemId: Long, val qty: Double)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PosScreen(
     onNavigateCashboxes: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    payType: String = "credit",
+    onPayTypeChange: (String) -> Unit = {}
 ) {
     BackHandler(onBack = onBack)
     val store by StoreRepository.store.collectAsState()
@@ -48,14 +55,22 @@ fun PosScreen(
     var selectedDayId by remember { mutableStateOf(store.warehouses.firstOrNull()?.id ?: 1L) }
     var search by remember { mutableStateOf("") }
     val cart = remember { mutableStateListOf<PosCartEntry>() }
-    var payMenuOpen by remember { mutableStateOf(false) }
-    var payType by remember { mutableStateOf("credit") } // Matches ui.js default: آجل تلقائياً
     var selectedCustomer by remember { mutableStateOf(store.customers.firstOrNull()) }
     var selectedBox by remember { mutableStateOf(store.cashboxes.firstOrNull { it.scope == "main" } ?: store.cashboxes.firstOrNull()) }
     var paidCurrency by remember { mutableStateOf(base) }
     var paidStr by remember { mutableStateOf("0") }
     var paidRateStr by remember { mutableStateOf("") }
     var showReturnDialog by remember { mutableStateOf(false) }
+    var lpItem by remember { mutableStateOf<StoreItem?>(null) }
+    var editPurchaseItem by remember { mutableStateOf<StoreItem?>(null) }
+    var deletePurchaseItem by remember { mutableStateOf<StoreItem?>(null) }
+
+    LaunchedEffect(payType) {
+        if (payType == "credit") {
+            paidStr = "0"
+            paidCurrency = base
+        }
+    }
 
     val availableItems = remember(store.items, store.settings.hiddenQatTypes, selectedDayId, search) {
         StoreRepository.visibleItems(store).filter { item ->
@@ -64,6 +79,9 @@ fun PosScreen(
                 item.barcode.contains(search, ignoreCase = true)
             matchesSearch && StoreRepository.qtyInDay(item, selectedDayId) > 0.0
         }
+    }
+    val dayExpPerEffUnit = remember(store, selectedDayId) {
+        StoreRepository.dayExpensePerEffectiveUnit(store, selectedDayId)
     }
 
     val subtotal = round2(cart.sumOf { e ->
@@ -87,22 +105,6 @@ fun PosScreen(
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Action buttons matching admin.html
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            OutlinedButton(onClick = onNavigateCashboxes, modifier = Modifier.weight(1f)) {
-                Text("🗄️ الصناديق", fontSize = 11.sp, maxLines = 1)
-            }
-            OutlinedButton(onClick = { showReturnDialog = true }, modifier = Modifier.weight(1f)) {
-                Text("↩ مرتجع", fontSize = 11.sp, maxLines = 1)
-            }
-            OutlinedButton(onClick = { cart.clear() }, modifier = Modifier.weight(1f)) {
-                Text("تفريغ السلة", fontSize = 11.sp, maxLines = 1)
-            }
-        }
-
         // Day Group -> Day selector & Products panel
         Surface(
             shape = RoundedCornerShape(14.dp),
@@ -124,13 +126,37 @@ fun PosScreen(
                         }
                     }
                 )
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it.toEnglishDigits() },
-                    label = { Text("بحث باسم الصنف أو الباركود") },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    singleLine = true
-                )
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    YafaceDropdown(
+                        label = "العميل / البياع",
+                        items = store.customers,
+                        selected = selectedCustomer,
+                        itemLabel = { it.name },
+                        onSelect = { selectedCustomer = it },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pos_customer_dropdown")
+                    )
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it.toEnglishDigits() },
+                        label = {
+                            Text(
+                                "بحث بالاسم أو الباركود",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("pos_search_input"),
+                        singleLine = true
+                    )
+                }
                 if (availableItems.isEmpty()) {
                     EmptyPlaceholder("🌿", "لا توجد أصناف متوفرة في هذا اليوم", "أضف مشتريات أو اختر يوماً آخر")
                 } else {
@@ -147,28 +173,42 @@ fun PosScreen(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        val idx = cart.indexOfFirst { it.itemId == item.id }
-                                        val currentQty = if (idx >= 0) cart[idx].qty else 0.0
-                                        if (q <= 0.0) {
-                                            StoreRepository.showToast("لا تتوفر حبات في هذه الشروة")
-                                        } else if (currentQty + 1.0 > q) {
-                                            StoreRepository.showToast("لا تتوفر حبات كافية (المتوفر: ${StoreRepository.fmt(q)})")
-                                        } else if (idx >= 0) {
-                                            cart[idx] = cart[idx].copy(qty = currentQty + 1.0)
-                                        } else {
-                                            cart.add(PosCartEntry(item.id, 1.0))
-                                        }
-                                    },
+                                    .testTag("pos_item_card_${item.id}")
+                                    .combinedClickable(
+                                        onClick = {
+                                            val idx = cart.indexOfFirst { it.itemId == item.id }
+                                            val currentQty = if (idx >= 0) cart[idx].qty else 0.0
+                                            if (q <= 0.0) {
+                                                StoreRepository.showToast("لا تتوفر حبات في هذه الشروة")
+                                            } else if (currentQty + 1.0 > q) {
+                                                StoreRepository.showToast("لا تتوفر حبات كافية (المتوفر: ${StoreRepository.fmt(q)})")
+                                            } else if (idx >= 0) {
+                                                cart[idx] = cart[idx].copy(qty = currentQty + 1.0)
+                                            } else {
+                                                cart.add(PosCartEntry(item.id, 1.0))
+                                            }
+                                        },
+                                        onLongClick = { lpItem = item }
+                                    ),
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
+                                    val ratio = StoreRepository.itemExpenseUnitsPerPiece(store, item.id)
+                                    val expPerPiece = if (ratio > 0.0) dayExpPerEffUnit / ratio else 0.0
                                     Text(item.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("المتوفر: ${StoreRepository.fmt(q)} ${item.unit}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    if (expPerPiece > 0.0) {
+                                        Text(
+                                            "الخرج للحبة: ${StoreRepository.fmtAmount3(expPerPiece, base)}",
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
                                     Spacer(Modifier.height(4.dp))
-                                    Text(StoreRepository.fmtAmount(item.price, base), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
+                                    Text(StoreRepository.fmtAmount3(item.price, base), fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -200,12 +240,21 @@ fun PosScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(modifier = Modifier.weight(1.2f)) {
+                                val ratio = StoreRepository.itemExpenseUnitsPerPiece(store, item.id)
+                                val expPerPiece = if (ratio > 0.0) dayExpPerEffUnit / ratio else 0.0
                                 Text(item.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
                                 Text(
-                                    "${StoreRepository.fmt(entry.qty)} × ${StoreRepository.fmt(item.price)} = ${StoreRepository.fmt(entry.qty * item.price)}",
+                                    "${StoreRepository.fmt(entry.qty)} × ${StoreRepository.fmt3(item.price)} = ${StoreRepository.fmt(entry.qty * item.price)}",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                if (expPerPiece > 0.0) {
+                                    Text(
+                                        "خرج الحبة: ${StoreRepository.fmtAmount3(expPerPiece, base)} (الإجمالي: ${StoreRepository.fmtAmount(expPerPiece * entry.qty, base)})",
+                                        fontSize = 10.sp,
+                                        color = MaterialTheme.colorScheme.secondary
+                                    )
+                                }
                             }
                             OutlinedTextField(
                                 value = qtyInput,
@@ -242,42 +291,9 @@ fun PosScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        YafaceDropdown(
-                            label = "العميل / البياع",
-                            items = store.customers,
-                            selected = selectedCustomer,
-                            itemLabel = { it.name },
-                            onSelect = { selectedCustomer = it }
-                        )
-
-                        val payLabel = when (payType) {
-                            "cash" -> "نقداً"
-                            "partial" -> "جزئي"
-                            else -> "آجل"
-                        }
-                        OutlinedButton(
-                            onClick = { payMenuOpen = !payMenuOpen },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("💳 نوع الدفع: $payLabel")
-                        }
-                        if (payMenuOpen) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf("credit" to "آجل", "partial" to "جزئي", "cash" to "نقداً").forEach { (code, lbl) ->
-                                    FilterChip(
-                                        selected = payType == code,
-                                        onClick = {
-                                            payType = code
-                                            if (code == "credit") {
-                                                paidStr = "0"
-                                                paidCurrency = base
-                                            }
-                                        },
-                                        label = { Text(lbl) }
-                                    )
-                                }
-                            }
-                            if (payType != "credit") {
+                        // Payment details shown automatically when payType != "credit" (selector moved to top bar)
+                        if (payType != "credit") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 YafaceDropdown(
                                     label = "الصندوق المستلم",
                                     items = store.cashboxes,
@@ -417,8 +433,7 @@ fun PosScreen(
                         }
                         cart.clear()
                         paidStr = "0"
-                        payType = "credit"
-                        payMenuOpen = false
+                        onPayTypeChange("credit")
                         StoreRepository.showToast("تم حفظ الفاتورة $invId")
                     },
                     modifier = Modifier
@@ -429,6 +444,40 @@ fun PosScreen(
                 ) {
                     Text("حفظ وإتمام البيع", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                 }
+            }
+        }
+
+        // Action buttons moved to the bottom of the page
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OutlinedButton(
+                onClick = onNavigateCashboxes,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("pos_cashboxes_button")
+            ) {
+                Text("🗄️ الصناديق", fontSize = 11.sp, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { showReturnDialog = true },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("pos_return_button")
+            ) {
+                Text("↩ مرتجع", fontSize = 11.sp, maxLines = 1)
+            }
+            OutlinedButton(
+                onClick = { cart.clear() },
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .testTag("pos_clear_cart_button")
+            ) {
+                Text("تفريغ السلة", fontSize = 11.sp, maxLines = 1)
             }
         }
     }
@@ -490,6 +539,209 @@ fun PosScreen(
                 ) { Text("حفظ المرتجع") }
             },
             dismissButton = { TextButton(onClick = { showReturnDialog = false }) { Text("إلغاء") } }
+        )
+    }
+
+    lpItem?.let { item ->
+        LongPressSheetDialog(
+            title = item.name,
+            items = listOf(
+                LpSheetItem("✏️", "تعديل الشراء") {
+                    val hasPurchase = store.purchases.any { it.itemId == item.id && it.wh == selectedDayId }
+                    if (hasPurchase) {
+                        editPurchaseItem = item
+                    } else {
+                        StoreRepository.showToast("لا توجد عملية شراء لهذا الصنف في هذا اليوم")
+                    }
+                },
+                LpSheetItem("🗑️", "إزالة الشراء", danger = true) {
+                    val hasPurchase = store.purchases.any { it.itemId == item.id && it.wh == selectedDayId }
+                    if (hasPurchase) {
+                        deletePurchaseItem = item
+                    } else {
+                        StoreRepository.showToast("لا توجد عملية شراء لهذا الصنف في هذا اليوم")
+                    }
+                }
+            ),
+            onDismiss = { lpItem = null }
+        )
+    }
+
+    editPurchaseItem?.let { item ->
+        val itemPurchases = remember(store.purchases, item.id, selectedDayId) {
+            store.purchases.filter { it.itemId == item.id && it.wh == selectedDayId }.reversed()
+        }
+        var selectedPurchase by remember(itemPurchases) { mutableStateOf(itemPurchases.firstOrNull()) }
+        var qtyStr by remember(selectedPurchase?.id) {
+            mutableStateOf(selectedPurchase?.qty?.let { StoreRepository.fmt(it) }.orEmpty())
+        }
+        var costStr by remember(selectedPurchase?.id) {
+            mutableStateOf(selectedPurchase?.cost?.let { StoreRepository.fmt(it) }.orEmpty())
+        }
+        val previewQty = qtyStr.toEnglishDigits().toDoubleOrNull() ?: 0.0
+        val previewCost = costStr.toEnglishDigits().toDoubleOrNull() ?: 0.0
+        val dayLabel = store.warehouses.find { it.id == selectedDayId }?.name.orEmpty()
+
+        AlertDialog(
+            onDismissRequest = { editPurchaseItem = null },
+            title = { Text("تعديل الشراء — ${item.name}", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (dayLabel.isNotBlank()) {
+                        Text("اليوم / الشروة: $dayLabel", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (itemPurchases.isEmpty()) {
+                        Text("لا توجد عملية شراء متاحة للتعديل.")
+                    } else {
+                        if (itemPurchases.size > 1) {
+                            YafaceDropdown(
+                                label = "اختر عملية الشراء",
+                                items = itemPurchases,
+                                selected = selectedPurchase,
+                                itemLabel = { p ->
+                                    val supName = p.supplierId?.let { sid -> store.suppliers.find { it.id == sid }?.name }.orEmpty()
+                                    val tail = if (supName.isNotBlank()) " — $supName" else ""
+                                    "${p.ref.ifBlank { "#${p.id}" }} (${StoreRepository.fmt(p.qty)} × ${StoreRepository.fmt(p.cost)})$tail"
+                                },
+                                onSelect = { selectedPurchase = it }
+                            )
+                        } else {
+                            selectedPurchase?.let { p ->
+                                val supName = p.supplierId?.let { sid -> store.suppliers.find { it.id == sid }?.name }.orEmpty()
+                                Text(
+                                    "الفاتورة: ${p.ref.ifBlank { "#${p.id}" }}" +
+                                        (if (supName.isNotBlank()) " — $supName" else "") +
+                                        "\nالمتبقي غير المباع: ${StoreRepository.fmt(p.remainingQty)}",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = qtyStr,
+                            onValueChange = { qtyStr = it.toEnglishDigits() },
+                            label = { Text("الكمية الجديدة (${item.unit})") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("pos_edit_purchase_qty")
+                        )
+                        OutlinedTextField(
+                            value = costStr,
+                            onValueChange = { costStr = it.toEnglishDigits() },
+                            label = { Text("التكلفة الجديدة") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth().testTag("pos_edit_purchase_cost")
+                        )
+                        if (previewQty > 0.0 && previewCost > 0.0) {
+                            Text(
+                                "الإجمالي الجديد: ${StoreRepository.fmtAmount(round2(previewQty * previewCost), base)}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedPurchase != null,
+                    onClick = {
+                        val p = selectedPurchase ?: return@Button
+                        val err = StoreRepository.changePurchase(p.id, previewQty, previewCost)
+                        if (err != null) {
+                            StoreRepository.showToast(err)
+                        } else {
+                            val updatedItem = StoreRepository.store.value.items.find { it.id == item.id }
+                            val newAvail = updatedItem?.let { StoreRepository.qtyInDay(it, selectedDayId) } ?: 0.0
+                            val cartIdx = cart.indexOfFirst { it.itemId == item.id }
+                            if (cartIdx >= 0) {
+                                if (newAvail <= 0.0) cart.removeAt(cartIdx)
+                                else if (cart[cartIdx].qty > newAvail) cart[cartIdx] = cart[cartIdx].copy(qty = newAvail)
+                            }
+                            editPurchaseItem = null
+                            StoreRepository.showToast("تم تعديل الشراء بنجاح")
+                        }
+                    },
+                    modifier = Modifier.testTag("pos_edit_purchase_save")
+                ) { Text("حفظ التعديل") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editPurchaseItem = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    deletePurchaseItem?.let { item ->
+        val itemPurchases = remember(store.purchases, item.id, selectedDayId) {
+            store.purchases.filter { it.itemId == item.id && it.wh == selectedDayId }.reversed()
+        }
+        var selectedPurchase by remember(itemPurchases) { mutableStateOf(itemPurchases.firstOrNull()) }
+
+        AlertDialog(
+            onDismissRequest = { deletePurchaseItem = null },
+            title = { Text("إزالة الشراء — ${item.name}", fontWeight = FontWeight.Bold, color = RedDanger) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (itemPurchases.isEmpty()) {
+                        Text("لا توجد عملية شراء لإزالتها.")
+                    } else {
+                        if (itemPurchases.size > 1) {
+                            YafaceDropdown(
+                                label = "اختر عملية الشراء لإزالتها",
+                                items = itemPurchases,
+                                selected = selectedPurchase,
+                                itemLabel = { p ->
+                                    val supName = p.supplierId?.let { sid -> store.suppliers.find { it.id == sid }?.name }.orEmpty()
+                                    val tail = if (supName.isNotBlank()) " — $supName" else ""
+                                    "${p.ref.ifBlank { "#${p.id}" }} (${StoreRepository.fmt(p.qty)} × ${StoreRepository.fmt(p.cost)})$tail"
+                                },
+                                onSelect = { selectedPurchase = it }
+                            )
+                        }
+                        selectedPurchase?.let { p ->
+                            val supName = p.supplierId?.let { sid -> store.suppliers.find { it.id == sid }?.name }.orEmpty()
+                            Text(
+                                "هل تريد إزالة هذا الشراء وعكس أثره من المخزون وحساب المورد/الصندوق؟\n" +
+                                    "الفاتورة: ${p.ref.ifBlank { "#${p.id}" }}" +
+                                    (if (supName.isNotBlank()) "\nالمورد: $supName" else "") +
+                                    "\nالكمية: ${StoreRepository.fmt(p.qty)} ${item.unit}" +
+                                    "\nالتكلفة: ${StoreRepository.fmt(p.cost)}" +
+                                    "\nالإجمالي: ${StoreRepository.fmtAmount(p.total, base)}",
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = selectedPurchase != null,
+                    colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
+                    onClick = {
+                        val p = selectedPurchase ?: return@Button
+                        val err = StoreRepository.changePurchase(p.id, qtyNew = null, costNew = null)
+                        if (err != null) {
+                            StoreRepository.showToast(err)
+                        } else {
+                            val updatedItem = StoreRepository.store.value.items.find { it.id == item.id }
+                            val newAvail = updatedItem?.let { StoreRepository.qtyInDay(it, selectedDayId) } ?: 0.0
+                            val cartIdx = cart.indexOfFirst { it.itemId == item.id }
+                            if (cartIdx >= 0) {
+                                if (newAvail <= 0.0) cart.removeAt(cartIdx)
+                                else if (cart[cartIdx].qty > newAvail) cart[cartIdx] = cart[cartIdx].copy(qty = newAvail)
+                            }
+                            deletePurchaseItem = null
+                            StoreRepository.showToast("تمت إزالة الشراء بنجاح")
+                        }
+                    },
+                    modifier = Modifier.testTag("pos_delete_purchase_confirm")
+                ) { Text("إزالة الشراء") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletePurchaseItem = null }) { Text("إلغاء") }
+            }
         )
     }
 }

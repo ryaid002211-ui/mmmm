@@ -237,9 +237,9 @@ fun SellerTransferRedesign(
             Column(modifier = Modifier.fillMaxWidth()) {
                 TransferCalcRow("إجمالي الشراء جديد", cleanNum(newBuyTotal), TransferGrayBadge, Color(0xFF0F172A))
                 HorizontalDivider(color = TransferRowBorder)
-                TransferInputRow("خرج إجار رداع جديد", rentRadaStr, isEditing) { rentRadaStr = it }
+                TransferInputRow("رداع ← القهوه", rentRadaStr, isEditing) { rentRadaStr = it }
                 HorizontalDivider(color = TransferRowBorder)
-                TransferInputRow("خرج القهوه جديد", rentShipStr, isEditing) { rentShipStr = it }
+                TransferInputRow("القهوه ← مكان بيع", rentShipStr, isEditing) { rentShipStr = it }
                 HorizontalDivider(color = TransferRowBorder)
                 TransferCalcRow("إجمالي الشراء مع الخرج جديد", cleanNum(totalWithExp), TransferRedBadge, Color(0xFF7F1D1D))
                 HorizontalDivider(color = TransferRowBorder)

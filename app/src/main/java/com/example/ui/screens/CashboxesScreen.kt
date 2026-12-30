@@ -652,7 +652,11 @@ fun CashboxesScreen(
                                             text = StoreRepository.fmtAmount(runBal, base),
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
+                                            color = when {
+                                                runBal > 0.0 -> CashboxGreenText
+                                                runBal < 0.0 -> CashboxRedText
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
                                             textAlign = TextAlign.Center,
                                             modifier = Modifier.weight(0.22f).padding(horizontal = 2.dp)
                                         )

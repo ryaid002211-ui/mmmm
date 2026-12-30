@@ -33,6 +33,10 @@ data class CurrencyLotInfo(
 
 object StoreRepository {
     private const val FILE_NAME = "yaface_store_v2.json"
+    private const val LICENSE_PREFS_NAME = "yaface_license_prefs"
+    private const val KEY_TRIAL_VOUCHER_COUNT = "trial_voucher_count"
+    const val DEFAULT_TRIAL_VOUCHER_LIMIT = 250
+
     private var appContext: Context? = null
 
     private val _store = MutableStateFlow(createSeedStore())
@@ -42,6 +46,113 @@ object StoreRepository {
     val toast: StateFlow<String?> = _toast.asStateFlow()
     private val _toastSeq = MutableStateFlow(0L)
     val toastSeq: StateFlow<Long> = _toastSeq.asStateFlow()
+
+    private val _showActivationPrompt = MutableStateFlow(false)
+    val showActivationPrompt: StateFlow<Boolean> = _showActivationPrompt.asStateFlow()
+
+    @Volatile
+    private var lastLicenseBlockMsg: String? = null
+
+    fun triggerActivationPrompt() {
+        _showActivationPrompt.value = true
+    }
+
+    fun dismissActivationPrompt() {
+        _showActivationPrompt.value = false
+    }
+
+    private fun readPrefsVoucherCount(): Int {
+        val ctx = appContext ?: return 0
+        return runCatching {
+            ctx.getSharedPreferences(LICENSE_PREFS_NAME, Context.MODE_PRIVATE)
+                .getInt(KEY_TRIAL_VOUCHER_COUNT, 0)
+                .coerceAtLeast(0)
+        }.getOrDefault(0)
+    }
+
+    private fun writePrefsVoucherCount(value: Int) {
+        val ctx = appContext ?: return
+        val safe = value.coerceIn(0, 100_000_000)
+        runCatching {
+            val prefs = ctx.getSharedPreferences(LICENSE_PREFS_NAME, Context.MODE_PRIVATE)
+            if (safe > prefs.getInt(KEY_TRIAL_VOUCHER_COUNT, 0)) {
+                prefs.edit().putInt(KEY_TRIAL_VOUCHER_COUNT, safe).apply()
+            }
+        }
+    }
+
+    private fun countAllAccountTxns(s: YafaceStore): Int =
+        s.customers.sumOf { it.transactions.size } +
+            s.suppliers.sumOf { it.transactions.size } +
+            s.expenseOwners.sumOf { it.transactions.size } +
+            s.rentOwners.sumOf { it.transactions.size } +
+            s.profitPartners.sumOf { it.transactions.size } +
+            s.generalAccounts.sumOf { it.transactions.size }
+
+    private fun countExistingVouchersFloor(s: YafaceStore): Int =
+        countAllAccountTxns(s) + s.sales.size + s.operatingExpenses.size
+
+    fun currentVoucherCount(s: YafaceStore = _store.value): Int =
+        maxOf(s.settings.trialVoucherCount, readPrefsVoucherCount(), 0)
+
+    fun trialVoucherLimit(settings: StoreSettings = _store.value.settings): Int {
+        return when (settings.licenseStatus.trim().lowercase(Locale.US)) {
+            "active" -> settings.licenseMaxCount.coerceAtLeast(0)
+            else -> if (settings.licenseMaxCount > 0) settings.licenseMaxCount else DEFAULT_TRIAL_VOUCHER_LIMIT
+        }
+    }
+
+    fun isActivelyLicensed(settings: StoreSettings = _store.value.settings): Boolean {
+        val status = settings.licenseStatus.trim().lowercase(Locale.US)
+        if (status != "active") return false
+        val end = settings.licenseEndDate.trim()
+        if (end.isNotBlank() && end < todayIso()) return false
+        return true
+    }
+
+    fun syncRemoteVoucherFloor(remoteUsed: Int) {
+        val current = currentVoucherCount()
+        if (remoteUsed > current) {
+            val safe = remoteUsed.coerceIn(0, 100_000_000)
+            writePrefsVoucherCount(safe)
+            updateInternal(bypassLicenseGuard = true) { st ->
+                st.settings.trialVoucherCount = maxOf(st.settings.trialVoucherCount, safe)
+            }
+        }
+    }
+
+    private fun checkCanConsumeVouchers(settings: StoreSettings, currentUsed: Int, addCount: Int): String? {
+        if (addCount <= 0) return null
+        val status = settings.licenseStatus.trim().lowercase(Locale.US)
+        val end = settings.licenseEndDate.trim()
+        val expired = end.isNotBlank() && end < todayIso()
+
+        return when {
+            status == "blocked" ->
+                "هذا الجهاز محظور من لوحة التحكم. يرجى التواصل مع المطور."
+            status == "stopped" ->
+                "هذا الحساب موقوف حالياً. يرجى تفعيل التطبيق للمتابعة."
+            status == "active" && expired ->
+                "انتهت صلاحية الاشتراك السنوي. يرجى التجديد للمتابعة."
+            status == "active" && settings.licenseMaxCount <= 0 ->
+                null
+            status == "active" && currentUsed + addCount > settings.licenseMaxCount ->
+                "تم الوصول للحد الأقصى للسندات (${settings.licenseMaxCount}). يرجى الترقية للمتابعة."
+            status != "active" && expired ->
+                "انتهت الفترة التجريبية. يرجى تفعيل التطبيق للمتابعة."
+            status != "active" -> {
+                val limit = if (settings.licenseMaxCount > 0) settings.licenseMaxCount else DEFAULT_TRIAL_VOUCHER_LIMIT
+                when {
+                    currentUsed >= limit ->
+                        "انتهت الفترة التجريبية ($limit سند — تُحتسب المنسوخة والمنقولة والمحذوفة). يرجى تفعيل التطبيق للمتابعة."
+                    currentUsed + addCount > limit ->
+                        "المتبقي في الفترة التجريبية ${maxOf(0, limit - currentUsed)} سند من أصل $limit. يرجى تفعيل التطبيق لإتمام العملية."
+                    else -> null
+                }
+            }
+            else -> null
+        }
+    }
 
     fun init(context: Context) {
         if (appContext != null) return
@@ -59,17 +170,49 @@ object StoreRepository {
                 val migratedDefaultQatItems = migrateDefaultQatItemNames(loaded)
                 val removedMainAccounts = removeAutoSeededMainAccounts(loaded)
                 val migratedFolders = migrateDefaultFolders(loaded)
+                val migratedRoleFolders = migrateRoleSpecificFolders(loaded)
                 val migratedSellers = migrateSellerLedgers(loaded)
-                val cleaned = cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedSellers
+                val migratedDrive = migrateDriveNamingToRyh(loaded)
+                recomputeAllLedgers(loaded)
+                val floorCount = maxOf(
+                    loaded.settings.trialVoucherCount,
+                    readPrefsVoucherCount(),
+                    countExistingVouchersFloor(loaded)
+                )
+                val migratedCounter = floorCount != loaded.settings.trialVoucherCount
+                loaded.settings.trialVoucherCount = floorCount
+                writePrefsVoucherCount(floorCount)
+                val cleaned = cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedRoleFolders || migratedSellers || migratedDrive || migratedCounter
                 _store.value = loaded
                 if (cleaned) saveToDisk(loaded)
             } catch (_: Exception) {
-                _store.value = createSeedStore()
+                val seed = createSeedStore()
+                val kept = readPrefsVoucherCount()
+                seed.settings.trialVoucherCount = kept
+                _store.value = seed
             }
         } else {
-            _store.value = createSeedStore()
-            saveToDisk(_store.value)
+            val seed = createSeedStore()
+            val kept = readPrefsVoucherCount()
+            seed.settings.trialVoucherCount = kept
+            _store.value = seed
+            saveToDisk(seed)
         }
+    }
+
+    private fun migrateDriveNamingToRyh(s: YafaceStore): Boolean {
+        if (s.settings.gdriveRyhMigrationDone) return false
+        var changed = false
+        if (s.settings.gdriveFolderName.isBlank() || s.settings.gdriveFolderName == "RYD1") {
+            s.settings.gdriveFolderName = "RYH"
+            changed = true
+        }
+        if (s.settings.gdriveBackupPrefix.isBlank() || s.settings.gdriveBackupPrefix == "SmartAdmin") {
+            s.settings.gdriveBackupPrefix = "RYH"
+            changed = true
+        }
+        s.settings.gdriveRyhMigrationDone = true
+        return changed || true
     }
 
     private fun removeDefaultCashCustomer(s: YafaceStore): Boolean {
@@ -115,6 +258,13 @@ object StoreRepository {
                 s.settings.customerCurrency = "يمني جديد"
             }
             s.settings.defaultCustomerCurrencyNewMigrated = true
+            changed = true
+        }
+        if (!s.settings.readexDefaultMigrated) {
+            if (s.settings.fontFamily.isBlank() || s.settings.fontFamily.equals("cairo", ignoreCase = true)) {
+                s.settings.fontFamily = "readex"
+            }
+            s.settings.readexDefaultMigrated = true
             changed = true
         }
         s.currencies.forEach { c ->
@@ -348,6 +498,8 @@ object StoreRepository {
     internal fun deleteItemGroupFromStore(st: YafaceStore, groupId: Long): Boolean {
         val target = st.itemGroups.find { it.id == groupId } ?: return false
         val oldName = target.name
+        val children = st.items.filter { it.category == oldName }
+        TrashManager.recordItemGroup(st, target, children)
         st.itemGroups.removeAll { it.id == groupId }
         st.items.removeAll { it.category == oldName }
         return true
@@ -393,13 +545,14 @@ object StoreRepository {
             "profitPartner" to s.profitPartnerFolders,
             "gen" to s.generalAccountFolders
         )
-        val defaultNames = defaultRegionFolderNames()
         for ((prefix, folders) in prefixes) {
+            val defaultNames = defaultRegionFolderNamesForKind(prefix)
             val existingIds = folders.map { it.id }.toMutableSet()
             defaultNames.forEachIndexed { idx, name ->
+                val normTarget = normalizeQatTypeName(name)
                 val exists = folders.any {
                     if (isMainFolderName(name)) isMainFolderName(it.name)
-                    else it.name.trim() == name
+                    else normalizeQatTypeName(it.name) == normTarget
                 }
                 if (!exists) {
                     var newId = if (isMainFolderName(name)) "$prefix-main" else "$prefix-reg-${idx + 1}"
@@ -418,6 +571,60 @@ object StoreRepository {
             folders.addAll(main)
         }
         s.settings.defaultFoldersSeeded = true
+        return true
+    }
+
+    private fun migrateRoleSpecificFolders(s: YafaceStore): Boolean {
+        if (s.settings.roleSpecificFoldersMigrated) return false
+        val legacyDefaultNorms = (defaultRegionFolderNames() + listOf(
+            "العملاء", "الموردون", "العمال والمواد", "اجارات الخرج", "إجارات الخرج", "الرئيسي", "الرئسي"
+        )).map { normalizeQatTypeName(it) }.toSet()
+
+        val targets = listOf(
+            Triple("customer", s.customerFolders, s.customers),
+            Triple("supplier", s.supplierFolders, s.suppliers),
+            Triple("expenseOwner", s.expenseOwnerFolders, s.expenseOwners),
+            Triple("rentOwner", s.rentOwnerFolders, s.rentOwners)
+        )
+        for ((prefix, folders, accounts) in targets) {
+            val desiredNames = defaultRegionFolderNamesForKind(prefix)
+            val desiredNorms = desiredNames.map { normalizeQatTypeName(it) }.toSet()
+            val usedFolderIds = accounts.map { it.folderId }.toSet()
+
+            // Remove only empty legacy default folders that aren't in the new list for this role.
+            folders.removeAll { f ->
+                val norm = normalizeQatTypeName(f.name)
+                f.id !in usedFolderIds && norm !in desiredNorms && norm in legacyDefaultNorms
+            }
+
+            // Ensure all desired locations exist (preserving existing IDs when already present).
+            val existingIds = folders.map { it.id }.toMutableSet()
+            val orderedDesired = mutableListOf<Folder>()
+            val matchedIds = mutableSetOf<String>()
+            desiredNames.forEachIndexed { idx, name ->
+                val normTarget = normalizeQatTypeName(name)
+                val existing = folders.firstOrNull { normalizeQatTypeName(it.name) == normTarget }
+                if (existing != null) {
+                    orderedDesired.add(existing)
+                    matchedIds.add(existing.id)
+                } else {
+                    var newId = "$prefix-reg-${idx + 1}"
+                    var suffix = 1
+                    while (!existingIds.add(newId)) {
+                        newId = "$prefix-reg-${idx + 1}-$suffix"
+                        suffix++
+                    }
+                    val created = Folder(id = newId, name = name)
+                    orderedDesired.add(created)
+                    matchedIds.add(created.id)
+                }
+            }
+            val extras = folders.filter { it.id !in matchedIds }
+            folders.clear()
+            folders.addAll(orderedDesired)
+            folders.addAll(extras)
+        }
+        s.settings.roleSpecificFoldersMigrated = true
         return true
     }
 
@@ -472,8 +679,10 @@ object StoreRepository {
 
     internal fun deleteCurrencyFromStore(st: YafaceStore, targetName: String): Boolean {
         if (st.currencies.size <= 1) return false
+        val targetObj = st.currencies.find { it.name == targetName } ?: return false
         val removed = st.currencies.removeAll { it.name == targetName }
         if (!removed) return false
+        TrashManager.recordCurrency(st, targetObj)
         val fallback = st.currencies.firstOrNull()?.name.orEmpty()
         val s = st.settings
         if (s.currency == targetName) s.currency = fallback
@@ -497,17 +706,69 @@ object StoreRepository {
     }
 
     fun update(action: (YafaceStore) -> Unit) {
-        val decoded = YafaceJsonCodec.decode(YafaceJsonCodec.encode(_store.value))
+        updateInternal(explicitVoucherDelta = 0, bypassLicenseGuard = false, action = action)
+    }
+
+    internal fun updateInternal(
+        explicitVoucherDelta: Int = 0,
+        bypassLicenseGuard: Boolean = false,
+        action: (YafaceStore) -> Unit
+    ): Boolean {
+        val before = _store.value
+        val decoded = YafaceJsonCodec.decode(YafaceJsonCodec.encode(before))
         action(decoded)
+
+        val voucherDelta = if (bypassLicenseGuard) {
+            0
+        } else {
+            val deltaAcc = maxOf(0, countAllAccountTxns(decoded) - countAllAccountTxns(before))
+            val deltaSales = maxOf(0, decoded.sales.size - before.sales.size)
+            val deltaPurchases = maxOf(0, decoded.purchases.size - before.purchases.size)
+            val deltaExpInv = maxOf(0, decoded.expenseInvoices.size - before.expenseInvoices.size)
+            val deltaOpExp = maxOf(0, decoded.operatingExpenses.size - before.operatingExpenses.size)
+            val deltaCash = maxOf(0, decoded.cash.size - before.cash.size)
+            val naturalDelta = when {
+                deltaAcc > 0 -> deltaAcc
+                deltaSales > 0 || deltaPurchases > 0 || deltaExpInv > 0 || deltaOpExp > 0 ->
+                    maxOf(deltaSales, deltaPurchases, deltaExpInv, deltaOpExp)
+                deltaCash > 0 -> 1
+                else -> 0
+            }
+            maxOf(explicitVoucherDelta, naturalDelta)
+        }
+
+        val currentUsed = maxOf(before.settings.trialVoucherCount, readPrefsVoucherCount())
+        if (!bypassLicenseGuard && voucherDelta > 0) {
+            val blockMsg = checkCanConsumeVouchers(before.settings, currentUsed, voucherDelta)
+            if (blockMsg != null) {
+                lastLicenseBlockMsg = blockMsg
+                showToast(blockMsg)
+                _showActivationPrompt.value = true
+                return false
+            }
+        }
+        lastLicenseBlockMsg = null
+
+        val newUsed = if (voucherDelta > 0) {
+            (currentUsed + voucherDelta).coerceIn(0, 100_000_000)
+        } else {
+            maxOf(currentUsed, decoded.settings.trialVoucherCount)
+        }
+        decoded.settings.trialVoucherCount = newUsed
+        writePrefsVoucherCount(newUsed)
+
         applyDayExpenseShares(decoded)
         syncAllSavedSellerTransfers(decoded)
+        recomputeAllLedgers(decoded)
         _store.value = decoded
         saveToDisk(decoded)
+        return true
     }
 
     fun exportJson(): String = YafaceJsonCodec.encode(_store.value)
 
     fun importJson(raw: String): Result<Unit> = runCatching {
+        val prevUsed = currentVoucherCount()
         val decoded = YafaceJsonCodec.decode(raw)
         removeDefaultCashCustomer(decoded)
         migrateCashboxCurrencies(decoded)
@@ -517,14 +778,32 @@ object StoreRepository {
         migrateDefaultQatItemNames(decoded)
         removeAutoSeededMainAccounts(decoded)
         migrateDefaultFolders(decoded)
+        migrateRoleSpecificFolders(decoded)
         applyDayExpenseShares(decoded)
         migrateSellerLedgers(decoded)
+        recomputeAllLedgers(decoded)
+        val mergedCount = maxOf(prevUsed, decoded.settings.trialVoucherCount, countExistingVouchersFloor(decoded))
+        decoded.settings.trialVoucherCount = mergedCount
+        writePrefsVoucherCount(mergedCount)
         _store.value = decoded
         saveToDisk(decoded)
     }
 
     fun resetAll() {
+        val keptCount = currentVoucherCount()
+        val prevSettings = _store.value.settings
         val seed = createSeedStore()
+        seed.settings.trialVoucherCount = keptCount
+        seed.settings.deviceId = prevSettings.deviceId
+        seed.settings.activated = prevSettings.activated
+        seed.settings.activationCode = prevSettings.activationCode
+        seed.settings.licenseStatus = prevSettings.licenseStatus
+        seed.settings.licenseStartDate = prevSettings.licenseStartDate
+        seed.settings.licenseEndDate = prevSettings.licenseEndDate
+        seed.settings.licenseMaxCount = prevSettings.licenseMaxCount
+        seed.settings.licenseLastCheckedAt = prevSettings.licenseLastCheckedAt
+        seed.settings.licenseOwnerName = prevSettings.licenseOwnerName
+        writePrefsVoucherCount(keptCount)
         _store.value = seed
         saveToDisk(seed)
     }
@@ -543,6 +822,78 @@ object StoreRepository {
         val nf = NumberFormat.getNumberInstance(Locale.US)
         nf.maximumFractionDigits = 2
         return nf.format(value)
+    }
+
+    fun fmt3(value: Double): String {
+        val nf = NumberFormat.getNumberInstance(Locale.US)
+        nf.maximumFractionDigits = 3
+        return nf.format(round3(value))
+    }
+
+    /** Formats each purchase lot as "qty × cost" on its own line. */
+    fun formatPurchaseQtyCostLines(lines: List<Pair<Double, Double>>): String =
+        lines.joinToString("\n") { (qty, cost) ->
+            "${fmt(qty)} × ${fmt(cost)}"
+        }
+
+    fun formatPurchaseDetailLines(lines: List<PurchaseItem>): String =
+        formatPurchaseQtyCostLines(lines.map { it.qty to it.cost })
+
+    /** Formats rent account transaction details on 3 lines: route name, from date, to date. */
+    fun formatRentTxnDetail(field: String, startIso: String, endIso: String): String {
+        val label = if (field == "rada") "رداع القهوه" else "القهوه مكان البياع"
+        val fromStr = if (startIso.isNotBlank()) "من ${dmySlash(startIso)}" else "من —"
+        val toStr = if (endIso.isNotBlank()) "إلى ${dmySlash(endIso)}" else "إلى —"
+        return "$label\n$fromStr\n$toStr"
+    }
+
+    /**
+     * Resolves the display/print note for an account transaction.
+     * - For supplier purchase invoices with legacy auto-generated/blank notes,
+     *   derives separate "qty × cost" lines from matching purchases.
+     * - For rent owner transactions with legacy auto-generated/blank notes,
+     *   formats 3 lines: route name, from date, to date.
+     */
+    fun resolveAccountTxnNote(
+        store: YafaceStore,
+        kind: String,
+        accountId: Long,
+        txn: AccountTxn
+    ): String {
+        val isLegacyAutoNote = txn.note.isBlank() ||
+            txn.note.startsWith("مرجع ") ||
+            txn.note == "تغيير حساب المورد" ||
+            txn.note == "استعادة من سلة المحذوفات"
+        if (kind == "supplier" &&
+            isLegacyAutoNote &&
+            (txn.type == "فاتورة شراء" || txn.type == "استعادة شراء")
+        ) {
+            val refKey = txn.ref.ifBlank { txn.id }
+            if (refKey.isNotBlank()) {
+                val matched = store.purchases.filter {
+                    it.supplierId == accountId && it.ref == refKey
+                }
+                if (matched.isNotEmpty()) return formatPurchaseDetailLines(matched)
+            }
+        }
+        if (kind == "rentOwner" && (txn.field == "rada" || txn.field == "ship" || txn.groupId.isNotBlank())) {
+            val isLegacyRentNote = txn.note.isBlank() ||
+                txn.note.contains(" — ") ||
+                txn.note.contains("عند ")
+            if (isLegacyRentNote) {
+                val grp = store.dayGroups.find { it.id == txn.groupId }
+                if (grp != null) {
+                    val inferredField = when {
+                        txn.field == "rada" -> "rada"
+                        txn.field == "ship" -> "ship"
+                        txn.type.contains("رداع") -> "rada"
+                        else -> "ship"
+                    }
+                    return formatRentTxnDetail(inferredField, grp.start, grp.end)
+                }
+            }
+        }
+        return txn.note.ifBlank { txn.ref.ifBlank { "—" } }
     }
 
     fun scopeBase(s: YafaceStore, scope: String): String {
@@ -604,6 +955,9 @@ object StoreRepository {
 
     fun fmtAmount(value: Double, currency: String = ""): String =
         fmt(value) + currencySuffix(currency)
+
+    fun fmtAmount3(value: Double, currency: String = ""): String =
+        fmt3(value) + currencySuffix(currency)
 
     fun money(s: YafaceStore, value: Double, scope: String = "main"): String {
         return fmtAmount(value, scopeBase(s, scope))
@@ -672,20 +1026,20 @@ object StoreRepository {
     fun calcSalePrice(cost: Double, marginPercent: Double): Double =
         round2(cost * (1.0 + marginPercent / 100.0))
 
-    // Distribute day expense invoices equally over total purchased units for that day
+    // Distribute day expense invoices over effective purchased units (qty / expenseUnitsPerPiece) for that day
     private fun applyDayExpenseShares(s: YafaceStore) {
         val dayExp = mutableMapOf<Long, Double>()
-        val dayQty = mutableMapOf<Long, Double>()
+        val dayEffQty = mutableMapOf<Long, Double>()
         s.expenseInvoices.forEach { inv ->
             dayExp[inv.dayId] = (dayExp[inv.dayId] ?: 0.0) + inv.total
         }
         s.purchases.forEach { p ->
-            dayQty[p.wh] = (dayQty[p.wh] ?: 0.0) + p.qty
+            dayEffQty[p.wh] = (dayEffQty[p.wh] ?: 0.0) + effectiveExpenseQty(s, p.itemId, p.qty)
         }
         val share = mutableMapOf<Long, Double>()
         dayExp.forEach { (dId, exp) ->
-            val q = dayQty[dId] ?: 0.0
-            if (q > 0) share[dId] = exp / q
+            val q = dayEffQty[dId] ?: 0.0
+            if (q > 0.0) share[dId] = exp / q
         }
         val latest = mutableMapOf<Long, PurchaseItem>()
         s.purchases.forEach { p ->
@@ -696,7 +1050,8 @@ object StoreRepository {
         latest.forEach { (itemId, p) ->
             val item = s.items.find { it.id == itemId } ?: return@forEach
             val sh = share[p.wh] ?: return@forEach
-            item.price = round2(p.cost + sh)
+            val perPieceShare = sh / itemExpenseUnitsPerPiece(s, itemId)
+            item.price = round3(p.cost + perPieceShare)
         }
     }
 
@@ -794,9 +1149,9 @@ object StoreRepository {
         val cleanDest = dest.trim()
         val cleanFee = if (fee > 0.0) round2(fee) else 0.0
 
-        update { st ->
+        val ok = updateInternal { st ->
             val acc = accountList(st, if (kind == "expense") "expenseOwner" else kind)
-                .find { it.id == accountId } ?: return@update
+                .find { it.id == accountId } ?: return@updateInternal
             val fCur = feeCurrency.ifBlank { base }
             val feeNote = if (cleanFee > 0.0) "عمولة: ${fmt(cleanFee)} ${currencyLabel(fCur, st.currencies)}" else ""
             val metaParts = listOfNotNull(
@@ -897,7 +1252,7 @@ object StoreRepository {
                 }
             }
         }
-        return null
+        return if (ok) null else lastLicenseBlockMsg
     }
 
     // ===== North ↔ South Transfer =====
@@ -924,9 +1279,9 @@ object StoreRepository {
         if (valid.any { it.currency != bt && it.rate <= 0.0 }) return "أدخل سعر الاستلام يدوياً"
         // Allow North↔South transfers even with zero or insufficient balance (tracked as owed/negative).
 
-        update { st ->
-            val from = st.cashboxes.find { it.id == fromId } ?: return@update
-            val to = st.cashboxes.find { it.id == toId } ?: return@update
+        val ok = updateInternal { st ->
+            val from = st.cashboxes.find { it.id == fromId } ?: return@updateInternal
+            val to = st.cashboxes.find { it.id == toId } ?: return@updateInternal
             val fromLbl = if (dir == "ns") "شمال" else "جنوب"
             val toLbl = if (dir == "ns") "جنوب" else "شمال"
             val detail = listOfNotNull(
@@ -959,7 +1314,7 @@ object StoreRepository {
                 st.cash.add(CashTransaction(date, "عمولة تحويل بين الصرافين", outRef, -fee, from.id, bf, vid = xvid))
             }
         }
-        return null
+        return if (ok) null else lastLicenseBlockMsg
     }
 
     // ===== Same-Scope Multi-Currency Cashbox Transfer (data.js saveTransfer lines 405-416) =====
@@ -977,7 +1332,7 @@ object StoreRepository {
         if (valid.isEmpty()) return "أدخل مبلغاً واحداً على الأقل"
         val base = boxBase(current, srcBoxId)
         // Allow same-scope cashbox transfers even with zero or insufficient balance (tracked as owed/negative).
-        update { st ->
+        val ok = updateInternal { st ->
             val vid = "TR${System.currentTimeMillis()}"
             val srcName = st.cashboxes.find { it.id == srcBoxId }?.name.orEmpty()
             val dstName = st.cashboxes.find { it.id == dstBoxId }?.name.orEmpty()
@@ -993,7 +1348,7 @@ object StoreRepository {
                 }
             }
         }
-        return null
+        return if (ok) null else lastLicenseBlockMsg
     }
 
     // ===== Currency Buy / Sell (data.js saveExchange lines 436-451) =====
@@ -1013,7 +1368,7 @@ object StoreRepository {
         val paidBase = if (mode == "buy" && amountIsBaseWhenBuying) round2(amount) else round2(amount * rate)
         val boughtUnits = if (mode == "buy" && amountIsBaseWhenBuying) amount / rate else amount
         // Allow currency exchanges from a cashbox even with zero or insufficient balance (tracked as owed/negative).
-        update { st ->
+        val ok = updateInternal { st ->
             val vid = "EX${System.currentTimeMillis()}"
             val curLbl = currencyLabel(currency, st.currencies)
             if (mode == "buy") {
@@ -1031,7 +1386,7 @@ object StoreRepository {
                 }
             }
         }
-        return null
+        return if (ok) null else lastLicenseBlockMsg
     }
 
     // ===== Purchase Edit / Delete / Change Supplier (ui.js lines 13-95) =====
@@ -1050,8 +1405,8 @@ object StoreRepository {
             return "لا يمكن: جزء من هذه الكمية تم بيعه أو صرفه"
         }
 
-        update { st ->
-            val target = st.purchases.find { it.id == purchaseId } ?: return@update
+        val ok = updateInternal { st ->
+            val target = st.purchases.find { it.id == purchaseId } ?: return@updateInternal
             val itm = st.items.find { it.id == target.itemId }
             val total = round2(q * c)
             val delta = round2(total - target.total)
@@ -1072,19 +1427,47 @@ object StoreRepository {
             var paid = target.paidAmount
             val sp = target.supplierId?.let { sid -> st.suppliers.find { it.id == sid } }
             if (sp != null && kotlin.math.abs(delta) >= 0.01) {
-                sp.balance = round2(sp.balance + delta)
-                sp.transactions.add(
-                    AccountTxn(
-                        id = "PUR-${System.currentTimeMillis().toString().takeLast(6)}",
-                        date = target.date,
-                        type = if (del) "مسح شراء" else "تعديل شراء",
-                        note = itm?.name ?: "",
-                        debit = if (delta > 0) delta else 0.0,
-                        credit = if (delta < 0) -delta else 0.0,
-                        balance = sp.balance,
-                        ref = target.ref
+                if (del) {
+                    val remainingGroupSize = group.count { it.id != target.id }
+                    val matchingIdx = sp.transactions.indexOfLast {
+                        it.type == "فاتورة شراء" && (it.ref == target.ref || it.id == target.ref)
+                    }
+                    if (matchingIdx >= 0) {
+                        val origTxn = sp.transactions[matchingIdx]
+                        if (remainingGroupSize == 0 || origTxn.debit + delta <= 0.01) {
+                            sp.transactions.removeAt(matchingIdx)
+                        } else {
+                            origTxn.debit = round2((origTxn.debit + delta).coerceAtLeast(0.0))
+                            val remainingLines = group.filter { it.id != target.id }
+                            origTxn.note = formatPurchaseDetailLines(remainingLines)
+                        }
+                        recomputeLedger(sp)
+                    } else {
+                        val rstIdx = sp.transactions.indexOfLast {
+                            it.type == "استعادة شراء" && it.ref == target.ref
+                        }
+                        if (rstIdx >= 0) {
+                            sp.transactions.removeAt(rstIdx)
+                            recomputeLedger(sp)
+                        } else {
+                            sp.balance = round2(sp.balance + delta)
+                        }
+                    }
+                } else {
+                    sp.balance = round2(sp.balance + delta)
+                    sp.transactions.add(
+                        AccountTxn(
+                            id = "PUR-${System.currentTimeMillis().toString().takeLast(6)}",
+                            date = target.date,
+                            type = "تعديل شراء",
+                            note = formatPurchaseQtyCostLines(listOf(q to c)),
+                            debit = if (delta > 0) delta else 0.0,
+                            credit = if (delta < 0) -delta else 0.0,
+                            balance = sp.balance,
+                            ref = target.ref
+                        )
                     )
-                )
+                }
             } else if (sp == null && kotlin.math.abs(delta) >= 0.01) {
                 val boxId = target.boxId ?: st.cashboxes.firstOrNull()?.id ?: 1L
                 st.cash.add(
@@ -1105,6 +1488,15 @@ object StoreRepository {
                 x.dueAmount = round2((invTotal - paid).coerceAtLeast(0.0))
             }
             if (del) {
+                val hadCashAdj = sp == null && kotlin.math.abs(delta) >= 0.01
+                TrashManager.recordPurchase(
+                    st = st,
+                    p = target,
+                    itemName = itm?.name.orEmpty(),
+                    supplierName = sp?.name.orEmpty(),
+                    hadCashAdjustment = hadCashAdj,
+                    cashDelta = -delta
+                )
                 st.purchases.removeAll { it.id == purchaseId }
             } else {
                 target.qty = q
@@ -1113,7 +1505,7 @@ object StoreRepository {
                 target.remainingQty = newLeft
             }
         }
-        return null
+        return if (ok) null else lastLicenseBlockMsg
     }
 
     fun changePurchaseSupplier(purchaseId: Long, newSupplierId: Long): String? {
@@ -1136,7 +1528,7 @@ object StoreRepository {
             val debt = round2(movedTotal - paid)
             val targetPaid = round2((targetExisting.firstOrNull()?.paidAmount ?: 0.0) + paid)
 
-            fun post(sp: Account?, v: Double, type: String) {
+            fun post(sp: Account?, v: Double, type: String, note: String = "تغيير حساب المورد") {
                 if (sp == null || kotlin.math.abs(v) < 0.01) return
                 sp.balance = round2(sp.balance + v)
                 sp.transactions.add(
@@ -1144,7 +1536,7 @@ object StoreRepository {
                         id = "PS-${System.currentTimeMillis().toString().takeLast(6)}",
                         date = targetP.date,
                         type = type,
-                        note = "تغيير حساب المورد",
+                        note = note,
                         debit = if (v > 0) v else 0.0,
                         credit = if (v < 0) -v else 0.0,
                         balance = sp.balance,
@@ -1152,8 +1544,8 @@ object StoreRepository {
                     )
                 )
             }
-            post(from, -debt, "نقل شراء")
-            post(to, debt, "فاتورة شراء")
+            post(from, -debt, "نقل شراء", "تغيير حساب المورد")
+            post(to, debt, "فاتورة شراء", formatPurchaseDetailLines(moved))
             moved.forEach { it.supplierId = to.id }
             val restTotal = round2(rest.sumOf { it.total })
             rest.forEach { it.invoiceTotal = restTotal; it.paidAmount = 0.0; it.dueAmount = restTotal }
@@ -1182,21 +1574,52 @@ object StoreRepository {
             val delta = round2((if (del) 0.0 else newAmount!!) - line.amount)
             val owner = st.expenseOwners.find { it.id == line.ownerId }
             if (owner != null && kotlin.math.abs(delta) >= 0.01) {
-                owner.balance = round2(owner.balance + delta)
-                owner.transactions.add(
-                    AccountTxn(
-                        id = "EXL-${System.currentTimeMillis().toString().takeLast(6)}",
-                        date = targetInv.date,
-                        type = if (del) "مسح مصروف" else "تعديل مصروف",
-                        note = line.note.ifBlank { line.category },
-                        debit = if (delta > 0) delta else 0.0,
-                        credit = if (delta < 0) -delta else 0.0,
-                        balance = owner.balance,
-                        ref = targetInv.ref
+                if (del) {
+                    val lineNote = line.note.ifBlank { line.category }.trim()
+                    val matchingIdx = owner.transactions.indexOfLast { t ->
+                        (t.type == "فاتورة مصروفات" || t.type == "استعادة مصروف") &&
+                            (
+                                (t.id == targetInv.id && kotlin.math.abs(t.debit - line.amount) < 0.01 && t.note.trim() == lineNote) ||
+                                (targetInv.ref.isNotBlank() && t.ref == targetInv.ref && kotlin.math.abs(t.debit - line.amount) < 0.01) ||
+                                (t.id == targetInv.id && kotlin.math.abs(t.debit - line.amount) < 0.01) ||
+                                (t.date == targetInv.date && kotlin.math.abs(t.debit - line.amount) < 0.01 && t.note.trim() == lineNote)
+                            )
+                    }
+                    if (matchingIdx >= 0) {
+                        owner.transactions.removeAt(matchingIdx)
+                        recomputeLedger(owner)
+                    } else {
+                        val sameInvIdx = owner.transactions.indexOfLast { it.id == targetInv.id && it.type == "فاتورة مصروفات" }
+                        if (sameInvIdx >= 0) {
+                            val orig = owner.transactions[sameInvIdx]
+                            if (orig.debit - line.amount <= 0.01) {
+                                owner.transactions.removeAt(sameInvIdx)
+                            } else {
+                                orig.debit = round2(orig.debit - line.amount)
+                            }
+                            recomputeLedger(owner)
+                        } else {
+                            owner.balance = round2(owner.balance + delta)
+                        }
+                    }
+                } else {
+                    owner.balance = round2(owner.balance + delta)
+                    owner.transactions.add(
+                        AccountTxn(
+                            id = "EXL-${System.currentTimeMillis().toString().takeLast(6)}",
+                            date = targetInv.date,
+                            type = "تعديل مصروف",
+                            note = line.note.ifBlank { line.category },
+                            debit = if (delta > 0) delta else 0.0,
+                            credit = if (delta < 0) -delta else 0.0,
+                            balance = owner.balance,
+                            ref = targetInv.ref
+                        )
                     )
-                )
+                }
             }
             if (del) {
+                TrashManager.recordExpenseLine(st, targetInv, line)
                 targetInv.lines.removeAt(lineIdx)
             } else {
                 line.amount = round2(newAmount!!)
@@ -1274,6 +1697,7 @@ object StoreRepository {
                 addMovement(st, "تعديل توزيع", itm.id, w, oldQty, if (del) 0.0 else newQty!!, targetSale.id)
             }
             if (del) {
+                TrashManager.recordSaleLine(st, targetSale, targetLine, refund)
                 mutableLines.removeAt(lineIdx)
             } else {
                 targetLine.qty = newQty!!
@@ -1312,16 +1736,34 @@ object StoreRepository {
     }
 
     // ===== Ledger Recompute, Verification, Bulk Operations (data.js lines 1390-1427) =====
-    fun recomputeLedger(acc: Account) {
-        val net = acc.transactions.sumOf { it.debit - it.credit }
-        var run = acc.balance - net
+    fun computeRunningBalances(acc: Account): Map<Int, Double> {
+        val net = round2(acc.transactions.sumOf { it.debit - it.credit })
+        var run = round2(acc.balance - net)
+        val map = mutableMapOf<Int, Double>()
         acc.transactions
             .withIndex()
             .sortedWith(compareBy({ it.value.date }, { it.index }))
-            .forEach { (_, t) ->
+            .forEach { (idx, t) ->
                 run = round2(run + t.debit - t.credit)
-                t.balance = run
+                map[idx] = run
             }
+        return map
+    }
+
+    fun recomputeLedger(acc: Account) {
+        val balances = computeRunningBalances(acc)
+        acc.transactions.forEachIndexed { idx, t ->
+            balances[idx]?.let { t.balance = it }
+        }
+    }
+
+    fun recomputeAllLedgers(s: YafaceStore) {
+        s.customers.forEach { recomputeSellerSalesBalance(it) }
+        s.suppliers.forEach { recomputeLedger(it) }
+        s.expenseOwners.forEach { recomputeLedger(it) }
+        s.rentOwners.forEach { recomputeLedger(it) }
+        s.profitPartners.forEach { recomputeLedger(it) }
+        s.generalAccounts.forEach { recomputeLedger(it) }
     }
 
     fun toggleAccountVerified(kind: String, accountId: Long): Boolean {
@@ -1358,6 +1800,7 @@ object StoreRepository {
             val remaining = mutableListOf<AccountTxn>()
             acc.transactions.forEachIndexed { idx, txn ->
                 if (idx in indices) {
+                    TrashManager.recordAccountTxn(st, kind, acc, txn)
                     if (kind != "customer") {
                         acc.balance = round2(acc.balance - (txn.debit - txn.credit))
                     }
@@ -1370,14 +1813,18 @@ object StoreRepository {
         }
     }
 
-    fun transferAccountTxns(kind: String, srcId: Long, dstId: Long, indices: Set<Int>, isCopy: Boolean) {
-        if (indices.isEmpty() || srcId == dstId) return
-        update { st ->
+    fun transferAccountTxns(kind: String, srcId: Long, dstId: Long, indices: Set<Int>, isCopy: Boolean): Boolean {
+        if (indices.isEmpty() || srcId == dstId) return false
+        val currentList = accountList(_store.value, kind)
+        val srcPreview = currentList.find { it.id == srcId } ?: return false
+        val pickedCount = indices.count { srcPreview.transactions.getOrNull(it) != null }
+        if (pickedCount <= 0) return false
+        return updateInternal(explicitVoucherDelta = pickedCount) { st ->
             val list = accountList(st, kind)
-            val src = list.find { it.id == srcId } ?: return@update
-            val dst = list.find { it.id == dstId } ?: return@update
+            val src = list.find { it.id == srcId } ?: return@updateInternal
+            val dst = list.find { it.id == dstId } ?: return@updateInternal
             val picked = indices.sorted().mapNotNull { src.transactions.getOrNull(it) }
-            if (picked.isEmpty()) return@update
+            if (picked.isEmpty()) return@updateInternal
             val delta = round2(picked.sumOf { it.debit - it.credit })
             val copies = picked.map { it.copy() }
             if (!isCopy) {
@@ -1431,14 +1878,18 @@ object StoreRepository {
 
     fun deleteAccount(kind: String, accountId: Long) {
         update { st ->
-            accountList(st, kind).removeAll { it.id == accountId }
+            val list = accountList(st, kind)
+            list.find { it.id == accountId }?.let { TrashManager.recordAccount(st, kind, it) }
+            list.removeAll { it.id == accountId }
         }
     }
 
-    fun moveOrCopyAccountToFolder(kind: String, accountId: Long, targetFolderId: String, isCopy: Boolean) {
-        update { st ->
+    fun moveOrCopyAccountToFolder(kind: String, accountId: Long, targetFolderId: String, isCopy: Boolean): Boolean {
+        val accPreview = accountList(_store.value, kind).find { it.id == accountId } ?: return false
+        val copiedTxnCount = if (isCopy) accPreview.transactions.size else 0
+        return updateInternal(explicitVoucherDelta = copiedTxnCount) { st ->
             val list = accountList(st, kind)
-            val acc = list.find { it.id == accountId } ?: return@update
+            val acc = list.find { it.id == accountId } ?: return@updateInternal
             if (!isCopy) {
                 acc.folderId = targetFolderId
             } else {
@@ -1455,22 +1906,53 @@ object StoreRepository {
         }
     }
 
+    fun addFolder(kind: String, name: String): Folder? {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return null
+        var created: Folder? = null
+        update { st ->
+            val list = folderList(st, kind)
+            val newFolder = Folder("f-${System.currentTimeMillis()}-${(100..999).random()}", cleanName)
+            val mainIdx = list.indexOfFirst { isMainFolderName(it.name) }
+            if (mainIdx >= 0 && !isMainFolderName(cleanName)) {
+                list.add(mainIdx, newFolder)
+            } else {
+                list.add(newFolder)
+            }
+            created = newFolder
+        }
+        return created
+    }
+
     fun renameFolder(kind: String, folderId: String, newName: String) {
         update { st ->
             folderList(st, kind).find { it.id == folderId }?.name = newName.trim()
         }
     }
 
-    fun deleteFolder(kind: String, folderId: String): String? {
+    fun deleteFolder(kind: String, folderId: String, reassignToFolderId: String? = null): String? {
         val cur = _store.value
-        if (accountList(cur, kind).any { it.folderId == folderId }) {
-            return "انقل حسابات المجلد أو احذفها أولاً"
+        val list = folderList(cur, kind)
+        if (list.size <= 1) {
+            return "يجب الإبقاء على مكان واحد على الأقل"
         }
-        if (folderList(cur, kind).size <= 1) {
-            return "يجب الإبقاء على مجلد واحد على الأقل"
+        val targetAccounts = accountList(cur, kind).filter { it.folderId == folderId }
+        val targetReassign = reassignToFolderId ?: if (targetAccounts.isNotEmpty()) {
+            list.firstOrNull { it.id != folderId }?.id
+        } else null
+
+        if (targetAccounts.isNotEmpty() && targetReassign == null) {
+            return "انقل حسابات المكان أو احذفها أولاً"
         }
         update { st ->
-            folderList(st, kind).removeAll { it.id == folderId }
+            if (targetAccounts.isNotEmpty() && targetReassign != null) {
+                accountList(st, kind).filter { it.folderId == folderId }.forEach { acc ->
+                    acc.folderId = targetReassign
+                }
+            }
+            val fList = folderList(st, kind)
+            fList.find { it.id == folderId }?.let { TrashManager.recordFolder(st, kind, it) }
+            fList.removeAll { it.id == folderId }
         }
         return null
     }
@@ -1622,6 +2104,7 @@ object StoreRepository {
             return "يجب الإبقاء على مجموعة واحدة على الأقل"
         }
         update { st ->
+            st.dayGroups.find { it.id == groupId }?.let { TrashManager.recordDayGroup(st, it) }
             st.dayGroups.removeAll { it.id == groupId }
         }
         return null
@@ -1656,6 +2139,7 @@ object StoreRepository {
             return "لا يمكن مسح يوم يحتوي على مشتريات أو توزيع أو مخروجات"
         }
         update { st ->
+            st.warehouses.find { it.id == dayId }?.let { TrashManager.recordDay(st, it) }
             st.warehouses.removeAll { it.id == dayId }
         }
         return null
@@ -1704,6 +2188,7 @@ object StoreRepository {
             cur.operatingExpenses.any { it.accountId == accountId }
         if (used) return "لا يمكن مسح الحساب لأنه يحمل سندات"
         update { st ->
+            st.expenseAccounts.find { it.id == accountId }?.let { TrashManager.recordExpenseAccount(st, it) }
             st.expenseAccounts.removeAll { it.id == accountId }
         }
         return null
@@ -1713,7 +2198,10 @@ object StoreRepository {
     fun deleteCashbox(boxId: Long): String? {
         val cur = _store.value
         if (cur.cash.any { it.boxId == boxId }) return "لا يمكن مسح صندوق يحتوي على حركات"
-        update { st -> st.cashboxes.removeAll { it.id == boxId } }
+        update { st ->
+            st.cashboxes.find { it.id == boxId }?.let { TrashManager.recordCashbox(st, it) }
+            st.cashboxes.removeAll { it.id == boxId }
+        }
         return null
     }
 
@@ -2252,6 +2740,7 @@ object StoreRepository {
 
     fun deleteSellerSaudiInvoice(invoiceId: String) {
         update { st ->
+            st.sellerSaudiInvoices.find { it.id == invoiceId }?.let { TrashManager.recordSellerSaudiInvoice(st, it) }
             st.sellerSaudiInvoices.removeAll { it.id == invoiceId }
         }
     }
@@ -2419,6 +2908,72 @@ object StoreRepository {
         return err
     }
 
+    /**
+     * Records a settlement/payment from a seller's "حوالات المبيعات" (`sales`) ledger
+     * to a rent owner account (`rentOwners`).
+     *
+     * - Selected rent owner account (`rentOwners`): credit ("عليكم / عليه", -amount)
+     * - Seller's `sales` ledger: debit ("لكم", +amount) and recomputes main seller balance
+     */
+    fun paySellerSalesToRentAccount(
+        customerId: Long,
+        rentOwnerId: Long,
+        amount: Double,
+        note: String,
+        date: String = todayIso()
+    ): String? {
+        val cleanAmt = round2(amount)
+        if (cleanAmt <= 0.0) return "أدخل مبلغاً صحيحاً أكبر من صفر"
+        val cleanDate = date.ifBlank { todayIso() }
+        val desc = note.trim().ifBlank { "تسديد إلى حساب إجارات" }
+        var err: String? = null
+        update { st ->
+            val customer = st.customers.find { it.id == customerId }
+            if (customer == null) {
+                err = "حساب البياع غير موجود"
+                return@update
+            }
+            val rentOwner = st.rentOwners.find { it.id == rentOwnerId }
+            if (rentOwner == null) {
+                err = "اختر حساب الإيجار أولاً"
+                return@update
+            }
+            val ts = System.currentTimeMillis()
+            // 1. حساب الإجارات -> عليكم (credit -)
+            rentOwner.balance = round2(rentOwner.balance - cleanAmt)
+            rentOwner.transactions.add(
+                AccountTxn(
+                    id = "STR-R-$ts",
+                    date = cleanDate,
+                    type = "تسديد لحوالات المبيعات",
+                    note = desc,
+                    debit = 0.0,
+                    credit = cleanAmt,
+                    balance = rentOwner.balance,
+                    ref = "حوالات المبيعات — ${customer.name}"
+                )
+            )
+            recomputeLedger(rentOwner)
+
+            // 2. حوالات المبيعات -> لكم (debit +) — updates main seller balance
+            customer.transactions.add(
+                AccountTxn(
+                    id = "STR-S-$ts",
+                    date = cleanDate,
+                    type = "تسديد إلى حساب إجارات",
+                    note = desc,
+                    debit = cleanAmt,
+                    credit = 0.0,
+                    balance = 0.0,
+                    ref = "إلى ${rentOwner.name} (لكم)",
+                    kind = "sales"
+                )
+            )
+            recomputeSellerSalesBalance(customer)
+        }
+        return err
+    }
+
     fun clearSellerTransferInputs(customerId: Long, groupId: String) {
         update { st ->
             st.customers.find { it.id == customerId }?.let { c ->
@@ -2508,9 +3063,9 @@ object StoreRepository {
         if (previewRows.isEmpty()) return "حدد حساباً واحداً على الأقل بكمية حبات"
 
         val field = if (rentType == "rada") "rada" else "ship"
-        val txnType = if (field == "rada") "خرج رداع" else "خرج القهوه جديد"
+        val txnType = if (field == "rada") "رداع ← القهوه" else "القهوه ← مكان بيع"
         val txnDate = g.end.ifBlank { todayIso() }
-        val rangeNote = "${g.name} — من ${dmySlash(g.start)} إلى ${dmySlash(g.end)}"
+        val detailNote = formatRentTxnDetail(field, g.start, g.end)
 
         update { st ->
             val grp = st.dayGroups.find { it.id == groupId } ?: return@update
@@ -2528,16 +3083,13 @@ object StoreRepository {
                 }
             }
 
-            val detail = rows.joinToString("، ") { r ->
-                "عند ${r.name} ${fmt(r.qty)} حبة ${purchaseMoney(st, r.amount)}"
-            }
             acc.balance = round2(acc.balance + cleanTotal)
             acc.transactions.add(
                 AccountTxn(
                     id = "RE-${System.currentTimeMillis()}",
                     date = txnDate,
                     type = txnType,
-                    note = "$rangeNote — $detail",
+                    note = detailNote,
                     debit = cleanTotal,
                     credit = 0.0,
                     balance = acc.balance,
@@ -2724,5 +3276,41 @@ object StoreRepository {
             )
         }
         return null
+    }
+
+    // ===== Recycle Bin (سلة المحذوفات) Actions =====
+    fun restoreTrashItem(trashId: Long): String? {
+        var errorMsg: String? = null
+        update { st ->
+            val entry = st.trashItems.find { it.id == trashId } ?: run {
+                errorMsg = "العنصر غير موجود في سلة المحذوفات"
+                return@update
+            }
+            val err = TrashManager.restoreEntry(st, entry)
+            if (err != null) {
+                errorMsg = err
+            } else {
+                st.trashItems.removeAll { it.id == trashId }
+            }
+        }
+        return errorMsg
+    }
+
+    fun deleteTrashItemForever(trashId: Long) {
+        update { st ->
+            st.trashItems.removeAll { it.id == trashId }
+        }
+    }
+
+    fun emptyTrashSection(sectionKey: String) {
+        update { st ->
+            st.trashItems.removeAll { TrashManager.effectiveSection(it) == sectionKey }
+        }
+    }
+
+    fun emptyAllTrash() {
+        update { st ->
+            st.trashItems.clear()
+        }
     }
 }

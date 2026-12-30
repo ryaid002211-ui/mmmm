@@ -668,7 +668,7 @@ fun RemitScreen(
                     )
                     if (folderError) {
                         Text(
-                            text = "يجب اختيار المجلد أولاً قبل إضافة الحساب.",
+                            text = "يجب اختيار المكان أولاً قبل إضافة الحساب.",
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Bold
@@ -691,7 +691,7 @@ fun RemitScreen(
                         }
                         if (chosenFolderId.isBlank() || orderedFolders.none { it.id == chosenFolderId }) {
                             folderError = true
-                            StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+                            StoreRepository.showToast("يجب اختيار المكان أولاً قبل إضافة الحساب")
                             return@Button
                         }
                         val id = StoreRepository.quickAddAccount(
@@ -703,7 +703,7 @@ fun RemitScreen(
                         )
                         if (id == null) {
                             folderError = true
-                            StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+                            StoreRepository.showToast("يجب اختيار المكان أولاً قبل إضافة الحساب")
                         } else {
                             selectedAccountId = id
                             accountQuery = ""

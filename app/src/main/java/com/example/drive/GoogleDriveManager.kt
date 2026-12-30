@@ -1,14 +1,21 @@
 package com.example.drive
 
+import android.accounts.Account
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
 import com.example.data.BackupEntry
 import com.example.data.StoreRepository
 import com.example.data.nowLabel
+import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.AccountPicker
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -44,10 +51,14 @@ sealed class DriveAuthOutcome {
 }
 
 object GoogleDriveManager {
+    const val DEFAULT_FOLDER_NAME = "RYH"
+    const val DEFAULT_BACKUP_PREFIX = "RYH"
+
     const val SCOPE_DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
     const val SCOPE_USER_EMAIL = "https://www.googleapis.com/auth/userinfo.email"
     const val SCOPE_USER_PROFILE = "https://www.googleapis.com/auth/userinfo.profile"
 
+    private const val GOOGLE_ACCOUNT_TYPE = "com.google"
     private const val DRIVE_API = "https://www.googleapis.com/drive/v3"
     private const val DRIVE_UPLOAD_API = "https://www.googleapis.com/upload/drive/v3"
     private const val USERINFO_API = "https://www.googleapis.com/oauth2/v2/userinfo"
@@ -66,7 +77,7 @@ object GoogleDriveManager {
             .build()
     }
 
-    private fun buildAuthRequest(): AuthorizationRequest =
+    private fun buildAuthRequest(accountEmail: String? = null): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(
                 listOf(
@@ -75,7 +86,23 @@ object GoogleDriveManager {
                     Scope(SCOPE_USER_PROFILE)
                 )
             )
+            .apply {
+                val clean = accountEmail?.trim().orEmpty()
+                if (clean.isNotBlank()) {
+                    setAccount(Account(clean, GOOGLE_ACCOUNT_TYPE))
+                }
+            }
             .build()
+
+    fun createChooseAccountIntent(selectedEmail: String? = null): Intent {
+        val builder = AccountPicker.AccountChooserOptions.Builder()
+            .setAllowableAccountsTypes(listOf(GOOGLE_ACCOUNT_TYPE))
+        val clean = selectedEmail?.trim().orEmpty()
+        if (clean.isNotBlank()) {
+            builder.setSelectedAccount(Account(clean, GOOGLE_ACCOUNT_TYPE))
+        }
+        return AccountPicker.newChooseAccountIntent(builder.build())
+    }
 
     fun currentAccessToken(): String? = cachedAccessToken
 
@@ -88,14 +115,32 @@ object GoogleDriveManager {
     }
 
     /**
+     * Clears both the in-memory token and Play Services cached OAuth token.
+     */
+    suspend fun clearCachedToken(context: Context) {
+        val tokenToClear = cachedAccessToken
+        cachedAccessToken = null
+        if (!tokenToClear.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    GoogleAuthUtil.clearToken(context, tokenToClear)
+                }
+            }
+        }
+    }
+
+    /**
      * Requests a Google OAuth2 access token via Play Services AuthorizationClient.
      * Returns NeedsConsent when the user must approve scopes or choose an account.
      */
-    suspend fun requestAuthorization(context: Context): DriveAuthOutcome {
+    suspend fun requestAuthorization(
+        context: Context,
+        accountEmail: String? = null
+    ): DriveAuthOutcome {
         return try {
             val result = suspendCancellableCoroutine<AuthorizationResult> { cont ->
                 Identity.getAuthorizationClient(context)
-                    .authorize(buildAuthRequest())
+                    .authorize(buildAuthRequest(accountEmail))
                     .addOnSuccessListener { authResult ->
                         if (cont.isActive) cont.resume(authResult)
                     }
@@ -127,12 +172,12 @@ object GoogleDriveManager {
     /**
      * Silently tries to obtain an access token without showing UI (for WorkManager).
      */
-    suspend fun requestSilentToken(context: Context): String? {
+    suspend fun requestSilentToken(context: Context, accountEmail: String? = null): String? {
         cachedAccessToken?.takeIf { it.isNotBlank() }?.let { return it }
         return try {
             val result = suspendCancellableCoroutine<AuthorizationResult> { cont ->
                 Identity.getAuthorizationClient(context)
-                    .authorize(buildAuthRequest())
+                    .authorize(buildAuthRequest(accountEmail))
                     .addOnSuccessListener { authResult ->
                         if (cont.isActive) cont.resume(authResult)
                     }
@@ -168,7 +213,7 @@ object GoogleDriveManager {
         val msg = e.message.orEmpty()
         return when {
             msg.contains("10:", ignoreCase = true) || msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
-                "يرجى تسجيل حزمة التطبيق وبصمة SHA-1 وتفعيل Google Drive API في Google Cloud Console."
+                "يرجى التأكد من تسجيل حزمة التطبيق (com.riyadh50.smartadmin) وبصمة SHA-1 وتفعيل Google Drive API في Google Cloud Console."
             msg.contains("network", ignoreCase = true) ->
                 "تعذر الاتصال بالشبكة، تحقق من الإنترنت."
             msg.contains("12501", ignoreCase = true) || msg.contains("cancel", ignoreCase = true) ->
@@ -230,11 +275,11 @@ object GoogleDriveManager {
 
     suspend fun findOrCreateFolder(token: String, folderName: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val cleanName = folderName.trim().ifBlank { "RYD1" }
+            val cleanName = folderName.trim().ifBlank { DEFAULT_FOLDER_NAME }
             val escaped = escapeDriveQueryLiteral(cleanName)
             val query = "mimeType='$FOLDER_MIME' and name='$escaped' and trashed=false"
             val encodedQ = URLEncoder.encode(query, "UTF-8")
-            val listUrl = "$DRIVE_API/files?q=$encodedQ&spaces=drive&fields=files(id,name)&pageSize=5"
+            val listUrl = "$DRIVE_API/files?q=$encodedQ&spaces=drive&orderBy=createdTime+asc&fields=files(id,name)&pageSize=5"
 
             val findReq = Request.Builder()
                 .url(listUrl)
@@ -247,6 +292,9 @@ object GoogleDriveManager {
                 if (resp.code == 401) {
                     clearSession()
                     error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
+                }
+                if (resp.code == 403) {
+                    error("صلاحية Google Drive غير مفعلة لهذا الحساب أو المشروع (403).")
                 }
                 if (!resp.isSuccessful) {
                     error("تعذر البحث عن مجلد النسخ (${resp.code}).")
@@ -279,14 +327,16 @@ object GoogleDriveManager {
     }
 
     suspend fun uploadDataBackup(
+        context: Context? = null,
         token: String,
-        folderName: String,
+        folderName: String = DEFAULT_FOLDER_NAME,
         prefix: String,
         deviceId: String
     ): Result<DriveBackupFile> = withContext(Dispatchers.IO) {
+        GoogleDriveNotificationHelper.showUploadProgress(context, "النسخ الاحتياطي RYH", "جاري رفع النسخة الاحتياطية إلى مجلد RYH في Google Drive...")
         runCatching {
-            val folderId = findOrCreateFolder(token, folderName).getOrThrow()
-            val safePrefix = sanitizeFileComponent(prefix, "SmartAdmin")
+            val folderId = findOrCreateFolder(token, DEFAULT_FOLDER_NAME).getOrThrow()
+            val safePrefix = sanitizeFileComponent(prefix, DEFAULT_BACKUP_PREFIX)
             val fileName = "$safePrefix-Backup_${timestampForFilename()}.back"
             val payload = StoreRepository.exportJson()
             val uploaded = uploadMultipartFile(
@@ -306,20 +356,24 @@ object GoogleDriveManager {
                 st.settings.gdriveLastRemoteBackupName = uploaded.name
                 st.backupHistory.add(0, BackupEntry(stamp, uploaded.sizeBytes, "Google Drive: ${uploaded.name}"))
             }
+            GoogleDriveNotificationHelper.showUploadComplete(context, "تم اكتمال النسخ الاحتياطي", "تم اكتمال رفع النسخة الاحتياطية بنجاح إلى مجلد RYH")
             uploaded
-        }.onFailure {
+        }.onFailure { e ->
+            GoogleDriveNotificationHelper.showUploadComplete(context, "فشل النسخ الاحتياطي", e.message ?: "تعذر الرفع إلى Google Drive")
             StoreRepository.update { st ->
-                st.settings.gdriveLastAttemptStatus = "فشلت: ${it.message?.take(60).orEmpty()}"
+                st.settings.gdriveLastAttemptStatus = "فشلت: ${e.message?.take(60).orEmpty()}"
             }
         }
     }
 
     suspend fun uploadImagesBackup(
+        context: Context? = null,
         token: String,
-        folderName: String,
+        folderName: String = DEFAULT_FOLDER_NAME,
         prefix: String,
         deviceId: String
     ): Result<DriveBackupFile> = withContext(Dispatchers.IO) {
+        GoogleDriveNotificationHelper.showUploadProgress(context, "النسخ الاحتياطي للصور RYH", "جاري رفع الصور والشعارات إلى مجلد RYH في Google Drive...")
         runCatching {
             val d = StoreRepository.store.value.settings.docDesign
             val archive = JSONObject().apply {
@@ -329,8 +383,8 @@ object GoogleDriveManager {
                 put("signatureBase64", d.signatureBase64)
                 put("stampBase64", d.stampBase64)
             }
-            val folderId = findOrCreateFolder(token, folderName).getOrThrow()
-            val safePrefix = sanitizeFileComponent(prefix, "SmartAdmin")
+            val folderId = findOrCreateFolder(token, DEFAULT_FOLDER_NAME).getOrThrow()
+            val safePrefix = sanitizeFileComponent(prefix, DEFAULT_BACKUP_PREFIX)
             val fileName = "$safePrefix-Images_${timestampForFilename()}.imgback"
             val uploaded = uploadMultipartFile(
                 token = token,
@@ -346,9 +400,59 @@ object GoogleDriveManager {
                 st.settings.gdriveImagesLastSuccessAt = stamp
                 st.backupHistory.add(0, BackupEntry(stamp, uploaded.sizeBytes, "صور وشعارات Drive: ${uploaded.name}"))
             }
+            GoogleDriveNotificationHelper.showUploadComplete(context, "تم اكتمال نسخ الصور", "تم اكتمال رفع الصور والشعارات بنجاح إلى مجلد RYH")
             uploaded
+        }.onFailure { e ->
+            GoogleDriveNotificationHelper.showUploadComplete(context, "فشل نسخ الصور", e.message ?: "فشل رفع الصور")
         }
     }
+
+object GoogleDriveNotificationHelper {
+    private const val CHANNEL_ID = "ryh_drive_backup_channel"
+    private const val NOTIF_ID = 2001
+
+    fun showUploadProgress(context: Context?, title: String, message: String) {
+        val ctx = context ?: return
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "النسخ الاحتياطي السحابي (RYH)",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            manager.createNotificationChannel(channel)
+        }
+        val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setProgress(0, 0, true)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .build()
+        manager.notify(NOTIF_ID, notification)
+    }
+
+    fun showUploadComplete(context: Context?, title: String, message: String) {
+        val ctx = context ?: return
+        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                "النسخ الاحتياطي السحابي (RYH)",
+                NotificationManager.IMPORTANCE_DEFAULT
+            )
+            manager.createNotificationChannel(channel)
+        }
+        val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(NOTIF_ID, notification)
+    }
+}
 
     private fun uploadMultipartFile(
         token: String,
@@ -407,7 +511,7 @@ object GoogleDriveManager {
             val encodedQ = URLEncoder.encode(query, "UTF-8")
             val fields = URLEncoder.encode("files(id,name,size,createdTime,appProperties)", "UTF-8")
             val req = Request.Builder()
-                .url("$DRIVE_API/files?q=$encodedQ&orderBy=createdTime+desc&pageSize=100&fields=$fields")
+                .url("$DRIVE_API/files?q=$encodedQ&spaces=drive&orderBy=createdTime+desc&pageSize=100&fields=$fields")
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
@@ -417,6 +521,9 @@ object GoogleDriveManager {
                 if (resp.code == 401) {
                     clearSession()
                     error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
+                }
+                if (resp.code == 403) {
+                    error("صلاحية الوصول لمجلد Google Drive غير متاحة (403).")
                 }
                 if (!resp.isSuccessful) {
                     error("تعذر قراءة قائمة النسخ من Google Drive (${resp.code}).")
@@ -497,8 +604,69 @@ object GoogleDriveManager {
                     st.backupHistory.add(0, BackupEntry(nowLabel(), file.sizeBytes, "استعادة صور من Drive: ${file.name}"))
                 }
             } else {
+                // Preserve this device's active Google Drive session, folder/prefix, and sync preferences
+                val prev = StoreRepository.store.value.settings
+                val keepConnected = prev.gdriveConnected
+                val keepEmail = prev.gdriveEmail
+                val keepFolder = prev.gdriveFolderName.ifBlank { DEFAULT_FOLDER_NAME }
+                val keepPrefix = prev.gdriveBackupPrefix.ifBlank { DEFAULT_BACKUP_PREFIX }
+                val keepDeviceId = prev.deviceId
+                val keepActivated = prev.activated
+                val keepActivationCode = prev.activationCode
+                val keepLicenseStatus = prev.licenseStatus
+                val keepLicenseStart = prev.licenseStartDate
+                val keepLicenseEnd = prev.licenseEndDate
+                val keepLicenseMax = prev.licenseMaxCount
+                val keepLicenseCheckedAt = prev.licenseLastCheckedAt
+                val keepLicenseOwner = prev.licenseOwnerName
+                val keepRemoteCount = prev.gdriveLastRemoteBackupCount
+                val keepRemoteId = prev.gdriveLastRemoteBackupId
+                val keepRemoteName = prev.gdriveLastRemoteBackupName
+                val keepDataEnabled = prev.gdriveDataEnabled
+                val keepSchedule = prev.gdriveSchedule
+                val keepDataHour = prev.gdriveDataTimeHour
+                val keepDataMinute = prev.gdriveDataTimeMinute
+                val keepImagesEnabled = prev.gdriveImagesEnabled
+                val keepImagesSchedule = prev.gdriveImagesSchedule
+                val keepImagesHour = prev.gdriveImagesTimeHour
+                val keepImagesMinute = prev.gdriveImagesTimeMinute
+                val keepWifiOnly = prev.gdriveWifiOnly
+                val keepChargingOnly = prev.gdriveImagesChargingOnly
+                val keepBackupOnExit = prev.gdriveBackupOnExit
+                val keepRepeatExitPrompt = prev.gdriveRepeatExitPrompt
+
                 StoreRepository.importJson(raw).getOrThrow()
                 StoreRepository.update { st ->
+                    if (keepConnected) st.settings.gdriveConnected = true
+                    if (keepEmail.isNotBlank()) st.settings.gdriveEmail = keepEmail
+                    st.settings.gdriveFolderName = keepFolder
+                    st.settings.gdriveBackupPrefix = keepPrefix
+                    st.settings.gdriveRyhMigrationDone = true
+                    if (keepDeviceId.isNotBlank()) st.settings.deviceId = keepDeviceId
+                    st.settings.activated = keepActivated
+                    st.settings.activationCode = keepActivationCode
+                    st.settings.licenseStatus = keepLicenseStatus
+                    st.settings.licenseStartDate = keepLicenseStart
+                    st.settings.licenseEndDate = keepLicenseEnd
+                    st.settings.licenseMaxCount = keepLicenseMax
+                    st.settings.licenseLastCheckedAt = keepLicenseCheckedAt
+                    st.settings.licenseOwnerName = keepLicenseOwner
+                    st.settings.gdriveLastRemoteBackupCount = keepRemoteCount
+                    st.settings.gdriveLastRemoteBackupId = keepRemoteId
+                    st.settings.gdriveLastRemoteBackupName = keepRemoteName
+                    st.settings.gdriveDataEnabled = keepDataEnabled
+                    st.settings.gdriveSchedule = keepSchedule
+                    st.settings.gdriveDataTimeHour = keepDataHour
+                    st.settings.gdriveDataTimeMinute = keepDataMinute
+                    st.settings.gdriveImagesEnabled = keepImagesEnabled
+                    st.settings.gdriveImagesSchedule = keepImagesSchedule
+                    st.settings.gdriveImagesTimeHour = keepImagesHour
+                    st.settings.gdriveImagesTimeMinute = keepImagesMinute
+                    st.settings.gdriveWifiOnly = keepWifiOnly
+                    st.settings.gdriveImagesChargingOnly = keepChargingOnly
+                    st.settings.gdriveBackupOnExit = keepBackupOnExit
+                    st.settings.gdriveRepeatExitPrompt = keepRepeatExitPrompt
+                    st.settings.gdriveLastAttemptStatus = "نجحت الاستعادة"
                     st.backupHistory.add(0, BackupEntry(nowLabel(), file.sizeBytes, "استعادة من Drive: ${file.name}"))
                 }
             }

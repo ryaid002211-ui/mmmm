@@ -97,7 +97,7 @@ val APP_DESIGN_STYLES = listOf(
     AppDesignStyle(
         key = "luxury",
         label = "Luxury UI",
-        arabicHint = "فاخر بلمسة ذهبية",
+        arabicHint = "فاخر بحدود بارزة",
         cornerRadius = 18.dp,
         borderWidth = 1.8.dp,
         borderAlpha = 0.72f,
@@ -119,7 +119,7 @@ val APP_DESIGN_STYLES = listOf(
     AppDesignStyle(
         key = "glass",
         label = "Glassmorphism",
-        arabicHint = "زجاجي شفاف",
+        arabicHint = "ناعم مستدير",
         cornerRadius = 20.dp,
         borderWidth = 1.2.dp,
         borderAlpha = 0.45f,
@@ -210,7 +210,7 @@ val APP_DESIGN_STYLES = listOf(
     AppDesignStyle(
         key = "royal",
         label = "Royal Heritage",
-        arabicHint = "ملكي تراثي دافئ",
+        arabicHint = "ملكي كلاسيكي",
         cornerRadius = 16.dp,
         borderWidth = 2.dp,
         borderAlpha = 0.78f,

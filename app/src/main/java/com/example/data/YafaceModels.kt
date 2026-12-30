@@ -35,6 +35,8 @@ fun nowLabel(): String = SimpleDateFormat("yyyy-MM-dd، HH:mm", Locale.US).forma
 
 fun round2(value: Double): Double = round(value * 100.0) / 100.0
 
+fun round3(value: Double): Double = round(value * 1000.0) / 1000.0
+
 fun defaultMeasureUnits(): MutableList<String> = mutableListOf(
     "حبة", "كرتون", "كيلو", "جرام", "لتر", "علبة", "كيس", "قطعة", "متر"
 )
@@ -58,10 +60,43 @@ private val DEFAULT_REGION_FOLDER_NAMES = listOf(
     "الرئيسي"
 )
 
+private val CUSTOMER_DEFAULT_FOLDER_NAMES = listOf(
+    "الغيضه",
+    "شحن",
+    "سيحوت",
+    "حوف",
+    "قشن",
+    "المكلا"
+)
+
+private val SUPPLIER_AND_EXPENSE_DEFAULT_FOLDER_NAMES = listOf(
+    "رداع",
+    "صعده",
+    "ماويه",
+    "صنعاء"
+)
+
+private val RENT_OWNER_DEFAULT_FOLDER_NAMES = listOf(
+    "رداع",
+    "الغيضه",
+    "شحن",
+    "سيحوت",
+    "حوف",
+    "قشن",
+    "المكلا"
+)
+
 fun defaultRegionFolderNames(): List<String> = DEFAULT_REGION_FOLDER_NAMES
 
+fun defaultRegionFolderNamesForKind(kind: String): List<String> = when (kind) {
+    "customer" -> CUSTOMER_DEFAULT_FOLDER_NAMES
+    "supplier", "expenseOwner" -> SUPPLIER_AND_EXPENSE_DEFAULT_FOLDER_NAMES
+    "rentOwner" -> RENT_OWNER_DEFAULT_FOLDER_NAMES
+    else -> DEFAULT_REGION_FOLDER_NAMES
+}
+
 fun defaultRegionFolders(prefix: String): MutableList<Folder> =
-    DEFAULT_REGION_FOLDER_NAMES.mapIndexed { idx, name ->
+    defaultRegionFolderNamesForKind(prefix).mapIndexed { idx, name ->
         val id = if (isMainFolderName(name)) "$prefix-main" else "$prefix-reg-${idx + 1}"
         Folder(id = id, name = name)
     }.toMutableList()
@@ -77,10 +112,13 @@ fun defaultCurrencies(): MutableList<CurrencyItem> = mutableListOf(
 fun createSeedStore(): YafaceStore = YafaceStore(
     settings = StoreSettings(
         defaultFoldersSeeded = true,
+        roleSpecificFoldersMigrated = true,
         defaultCurrenciesSeeded = true,
         defaultQatTypesSeeded = true,
         defaultQatItemNamesSeeded = true,
-        defaultCustomerCurrencyNewMigrated = true
+        defaultCustomerCurrencyNewMigrated = true,
+        readexDefaultMigrated = true,
+        hiddenQatTypes = defaultQatItemGroups().map { it.name }.toMutableList()
     ),
     currencies = defaultCurrencies(),
     measureUnits = defaultMeasureUnits(),
@@ -137,7 +175,7 @@ data class StoreSettings(
     var shadows: Boolean = true,
     var darkMode: Boolean = false,
     var compactUi: Boolean = false,
-    var fontFamily: String = "Cairo",
+    var fontFamily: String = "readex",
     var fontWeight: String = "Normal",
     var waPhone: String = "",
     var sendInvoiceWhatsApp: Boolean = false,
@@ -155,11 +193,13 @@ data class StoreSettings(
     var privateAccountsWhatsApp: Boolean = false,
     var accountFoldersEnabled: Boolean = false,
     var defaultFoldersSeeded: Boolean = false,
+    var roleSpecificFoldersMigrated: Boolean = false,
     var defaultCurrenciesSeeded: Boolean = false,
     var defaultQatTypesSeeded: Boolean = false,
     var defaultQatItemNamesSeeded: Boolean = false,
     var hiddenQatTypes: MutableList<String> = mutableListOf(),
     var defaultCustomerCurrencyNewMigrated: Boolean = false,
+    var readexDefaultMigrated: Boolean = false,
     var setupWizardCompleted: Boolean = false,
     var dailySellersSetupCompleted: Boolean = false,
     var appLockEnabled: Boolean = false,
@@ -174,8 +214,9 @@ data class StoreSettings(
     var profitAlerts: Boolean = true,
     var gdriveConnected: Boolean = false,
     var gdriveEmail: String = "",
-    var gdriveFolderName: String = "RYD1",
-    var gdriveBackupPrefix: String = "SmartAdmin",
+    var gdriveFolderName: String = "RYH",
+    var gdriveBackupPrefix: String = "RYH",
+    var gdriveRyhMigrationDone: Boolean = false,
     var gdriveDataEnabled: Boolean = false,
     var gdriveSchedule: String = "6h",
     var gdriveDataTimeHour: Int = 23,
@@ -199,12 +240,19 @@ data class StoreSettings(
     var youtubeUrl: String = "",
     var termsText: String = "",
     var privacyText: String = "",
-    var contactPhone: String = "",
+    var contactPhone: String = "967773544574",
     var contactEmail: String = "",
-    var supportPhone: String = "",
-    var activated: Boolean = true,
+    var supportPhone: String = "967773544574",
+    var activated: Boolean = false,
     var activationCode: String = "",
     var deviceId: String = "",
+    var licenseStatus: String = "trial",
+    var licenseStartDate: String = "",
+    var licenseEndDate: String = "",
+    var licenseMaxCount: Int = 250,
+    var licenseLastCheckedAt: String = "",
+    var licenseOwnerName: String = "",
+    var trialVoucherCount: Int = 0,
     var docDesign: DocumentDesignSettings = DocumentDesignSettings()
 )
 
@@ -592,7 +640,10 @@ data class TrashEntry(
     var id: Long = 0L,
     var date: String = "",
     var kind: String = "",
-    var title: String = ""
+    var title: String = "",
+    var section: String = "",
+    var details: String = "",
+    var payload: String = ""
 )
 
 typealias TrashItem = TrashEntry

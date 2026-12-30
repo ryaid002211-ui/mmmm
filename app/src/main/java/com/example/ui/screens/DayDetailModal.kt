@@ -313,7 +313,7 @@ fun DayDetailModal(
                                 }
                             }
                             DayTotalFooter(
-                                "إجمالي المخروجات (للحبة المحتسبة: ${StoreRepository.fmtAmount(sharePerUnit, base)})",
+                                "إجمالي المخروجات (للحبة المحتسبة: ${StoreRepository.fmtAmount3(sharePerUnit, base)})",
                                 StoreRepository.fmtAmount(expTotal, base)
                             )
                         }
@@ -373,7 +373,7 @@ fun DayDetailModal(
                                             DayTableCell(r.customerName, 105.dp)
                                             DayTableCell(StoreRepository.fmt(r.qty), 58.dp)
                                             DayTableCell(StoreRepository.fmtAmount(r.buyPerUnit, base), 96.dp)
-                                            DayTableCell(StoreRepository.fmtAmount(r.expPerUnit, base), 96.dp)
+                                            DayTableCell(StoreRepository.fmtAmount3(r.expPerUnit, base), 96.dp)
                                             DayTableCell(StoreRepository.fmtAmount(r.total, base), 105.dp, bold = true)
                                         }
                                         HorizontalDivider(color = LineLight)
@@ -687,8 +687,8 @@ fun WarehouseItemsModal(dayId: Long, onDismiss: () -> Unit) {
                                     DayTableCell(r.farmer, 105.dp)
                                     DayTableCell(StoreRepository.fmt(r.qty), 60.dp, bold = true)
                                     DayTableCell(StoreRepository.fmtAmount(r.cost, base), 96.dp)
-                                    DayTableCell(StoreRepository.fmtAmount(r.share, base), 96.dp)
-                                    DayTableCell(StoreRepository.fmtAmount(r.cost + r.share, base), 96.dp, bold = true)
+                                    DayTableCell(StoreRepository.fmtAmount3(r.share, base), 96.dp)
+                                    DayTableCell(StoreRepository.fmtAmount3(r.cost + r.share, base), 96.dp, bold = true)
                                 }
                                 HorizontalDivider(color = LineLight)
                             }

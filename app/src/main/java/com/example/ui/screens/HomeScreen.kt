@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.StoreRepository
 import com.example.ui.theme.LocalDesignStyleSpec
 import com.example.ui.theme.TextPrimaryLight
 import com.example.ui.theme.contrastingBorderColor
@@ -72,7 +73,7 @@ fun HomeScreen(
                     onNavigate("items")
                 }
                 QuickActionButton("حسابات الأرباح", Modifier.weight(1f).fillMaxHeight().testTag("quick_profit_accounts")) {
-                    onNavigate("profitAccounts")
+                    StoreRepository.showToast("قريباً")
                 }
                 Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     QuickActionButton(
@@ -236,39 +237,19 @@ fun HomeScreen(
             )
         }
 
-        // Row 3: Full-width حسابات البياعين card
+        // Row 3: Full-width Accounts Hub card
         HomeLauncherCard(
-            title = "حسابات البياعين",
+            title = "الحسابات",
+            subtitle = "حسابات البياعين والرعية والمصروفات والإجارات",
             icon = Icons.Rounded.Groups,
-            modifier = Modifier.fillMaxWidth().testTag("launcher_customers"),
+            modifier = Modifier.fillMaxWidth().testTag("launcher_accountsHub"),
             minHeight = 112.dp,
-            onClick = { onNavigate("customers") }
+            onClick = { onNavigate("accountsHub") }
         )
 
-        // Row 4: حسابات الموردين / والمصروفات | حسابات الاجارات جديد
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Max),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            HomeLauncherCard(
-                title = "حسابات الموردين / والمصروفات",
-                icon = Icons.Rounded.AccountBalanceWallet,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("launcher_accountsHub"),
-                onClick = { onNavigate("accountsHub") }
-            )
-            HomeLauncherCard(
-                title = "حسابات الاجارات جديد",
-                icon = Icons.Rounded.LocalShipping,
-                modifier = Modifier.weight(1f).fillMaxHeight().testTag("launcher_rentAccounts"),
-                onClick = { onNavigate("rentAccounts") }
-            )
-        }
-
-        // Row 5: Unified حساباتي في الصرافات card
+        // Row 4: Unified الصرافات للتوريد والسحب card
         HomeLauncherCard(
-            title = "حساباتي في الصرافات",
+            title = "الصرافات للتوريد والسحب",
             subtitle = "الاستلام والتسديد",
             icon = Icons.Rounded.ArrowDownward,
             modifier = Modifier
@@ -299,10 +280,7 @@ private fun QuickActionButton(
         color = primary,
         border = BorderStroke(
             width = style.borderWidth.coerceAtLeast(1.dp),
-            color = when (style.key) {
-                "luxury", "royal" -> Color(0xFFE1B94D)
-                else -> contrastingBorderColor(MaterialTheme.colorScheme.background, alpha = 0.78f)
-            }
+            color = contrastingBorderColor(MaterialTheme.colorScheme.background, alpha = 0.78f)
         ),
         shadowElevation = style.elevation
     ) {
@@ -348,11 +326,7 @@ private fun HomeLauncherCard(
     onClick: () -> Unit
 ) {
     val style = LocalDesignStyleSpec.current
-    val borderColor = when (style.key) {
-        "luxury", "royal" -> contrastingBorderColor(MaterialTheme.colorScheme.background, Color(0xFFD6A844), alpha = 0.88f)
-        "brutal" -> contrastingBorderColor(MaterialTheme.colorScheme.background, alpha = 0.96f)
-        else -> MaterialTheme.colorScheme.outlineVariant
-    }
+    val borderColor = MaterialTheme.colorScheme.outlineVariant
     Surface(
         modifier = modifier
             .heightIn(min = minHeight)
@@ -369,12 +343,12 @@ private fun HomeLauncherCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Top
         ) {
-            // Vector icon inside fixed 50.dp badge — immune to font family, weight, or device emoji metrics
+            // Vector icon inside fixed 50.dp badge — keeps fixed shape & color regardless of designStyle
             Surface(
                 modifier = Modifier.size(50.dp),
-                shape = RoundedCornerShape((style.cornerRadius - 2.dp).coerceAtLeast(6.dp)),
+                shape = RoundedCornerShape(13.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, borderColor.copy(alpha = 0.5f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             ) {
                 Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                     Icon(

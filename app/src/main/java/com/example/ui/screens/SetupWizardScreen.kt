@@ -12,6 +12,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -25,31 +26,42 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalShipping
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import android.view.Gravity
+import android.view.WindowManager
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.data.Account
-import com.example.data.Cashbox
 import com.example.data.Folder
 import com.example.data.ItemGroup
 import com.example.data.StoreItem
@@ -59,6 +71,8 @@ import com.example.data.toEnglishDigits
 import com.example.ui.theme.GreenSuccess
 import com.example.ui.theme.RedDanger
 import com.example.ui.theme.themeHeaderBrush
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private enum class SetupStep(
     val number: Int,
@@ -79,9 +93,9 @@ private enum class SetupStep(
     SUPPLIERS(
         number = 2,
         ordinalLabel = "ثانياً",
-        title = "أنشئ حسابات الموردين",
-        shortTitle = "الموردين",
-        subtitle = "أضف الموردين والرعية لمتابعة الشراء والمدفوعات والأرصدة.",
+        title = "أنشئ حسابات الرعية",
+        shortTitle = "الرعية",
+        subtitle = "أضف حسابات الرعية لمتابعة الشراء والمدفوعات والأرصدة.",
         icon = Icons.Rounded.LocalShipping
     ),
     RENT_ACCOUNTS(
@@ -103,18 +117,10 @@ private enum class SetupStep(
     VISIBLE_QAT_TYPES(
         number = 5,
         ordinalLabel = "خامساً",
-        title = "تفعيل الشروات الظاهرة",
+        title = "تفعيل الشروات التي تتعامل بها",
         shortTitle = "الشروات",
-        subtitle = "فعّل أو أخفِ أنواع الشروات التي تتعامل بها لتظهر في المشتريات والمبيعات والتحويلات والبياعين اليوميين.",
+        subtitle = "جميع الشروات ظاهرة ومتوقفة افتراضياً — فعّل فقط الأنواع التي تتعامل بها لتظهر في المشتريات والمبيعات والتحويلات والبياعين اليوميين.",
         icon = Icons.Rounded.Eco
-    ),
-    CASHBOXES(
-        number = 6,
-        ordinalLabel = "سادساً",
-        title = "أنشئ صناديق الصرافين من الصفر",
-        shortTitle = "الصرافين",
-        subtitle = "أنشئ صناديق صرافين الشمال (يمني قديم) والجنوب (يمني جديد) من الصفر لإدارة التحويلات والأرصدة.",
-        icon = Icons.Rounded.AccountBalance
     )
 }
 
@@ -124,9 +130,65 @@ fun SetupWizardScreen(
     toastMsg: String? = null
 ) {
     val store by StoreRepository.store.collectAsState()
-    var stepIndex by remember { mutableIntStateOf(0) }
     val steps = SetupStep.entries
+    val initialIncompleteIdx = remember {
+        steps.indexOfFirst { step ->
+            when (step) {
+                SetupStep.SELLERS -> store.customers.isEmpty()
+                SetupStep.SUPPLIERS -> store.suppliers.isEmpty()
+                SetupStep.RENT_ACCOUNTS -> store.rentOwners.isEmpty()
+                SetupStep.EXPENSE_OWNERS -> store.expenseOwners.isEmpty()
+                SetupStep.VISIBLE_QAT_TYPES -> {
+                    val types = StoreRepository.allQatTypeNamesForSettings(store)
+                    types.isNotEmpty() && types.none { StoreRepository.isQatTypeVisible(store.settings, it) }
+                }
+            }
+        }.takeIf { it >= 0 } ?: 0
+    }
+    var stepIndex by remember { mutableIntStateOf(initialIncompleteIdx) }
+    var guidanceMessage by remember { mutableStateOf<String?>(null) }
+    var qatDefaultHiddenApplied by rememberSaveable { mutableStateOf(false) }
+    var autoAdvancing by remember { mutableStateOf(false) }
+
+    var accountSubStage by remember(stepIndex) { mutableIntStateOf(0) }
+    var accountNameInput by remember(stepIndex) { mutableStateOf("") }
+    var accountPhoneInput by remember(stepIndex) { mutableStateOf("") }
+    var accountFolderId by remember(stepIndex) { mutableStateOf("") }
+    var showAccountPopup by remember(stepIndex) { mutableStateOf(true) }
+    val accountScrollState = rememberScrollState()
+
+    val coroutineScope = rememberCoroutineScope()
     val currentStep = steps[stepIndex]
+
+    val allQatTypes = remember(store.itemGroups, store.dailySellerTypes) {
+        StoreRepository.allQatTypeNamesForSettings(store)
+    }
+
+    LaunchedEffect(Unit) {
+        if (!qatDefaultHiddenApplied && !store.settings.setupWizardCompleted) {
+            qatDefaultHiddenApplied = true
+            if (store.settings.hiddenQatTypes.isEmpty() ||
+                (allQatTypes.isNotEmpty() && allQatTypes.all { StoreRepository.isQatTypeVisible(store.settings, it) })
+            ) {
+                StoreRepository.setAllQatTypesVisible(false)
+            }
+        }
+    }
+
+    fun stepMissingMessage(step: SetupStep): String? = when (step) {
+        SetupStep.SELLERS ->
+            if (store.customers.isEmpty()) "أضف حساب بياع واحد على الأقل للمتابعة" else null
+        SetupStep.SUPPLIERS ->
+            if (store.suppliers.isEmpty()) "أضف حساب رعية واحد على الأقل للمتابعة" else null
+        SetupStep.RENT_ACCOUNTS ->
+            if (store.rentOwners.isEmpty()) "أضف حساب إجارات واحد على الأقل للمتابعة" else null
+        SetupStep.EXPENSE_OWNERS ->
+            if (store.expenseOwners.isEmpty()) "أضف حساب مخروجات واحد على الأقل للمتابعة" else null
+        SetupStep.VISIBLE_QAT_TYPES ->
+            if (allQatTypes.isNotEmpty() && allQatTypes.none { StoreRepository.isQatTypeVisible(store.settings, it) }) {
+                "فعّل نوع شروة واحد على الأقل للمتابعة"
+            } else null
+    }
 
     val progress by animateFloatAsState(
         targetValue = (stepIndex + 1).toFloat() / steps.size.toFloat(),
@@ -138,328 +200,425 @@ fun SetupWizardScreen(
         if (stepIndex > 0) stepIndex--
     }
 
-    Box(
+    Surface(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding()
+            .imePadding()
+            .testTag("setup_wizard_screen"),
+        color = MaterialTheme.colorScheme.background
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Top themed header with step progress and skip action
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(themeHeaderBrush())
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = Color.White.copy(alpha = 0.18f)
-                    ) {
-                        Text(
-                            text = "الخطوة ${currentStep.number} من ${steps.size}",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-
-                    TextButton(
-                        onClick = onFinish,
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top themed header with step progress
+                Column(
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("setup_skip_button"),
-                        colors = ButtonDefaults.textButtonColors(contentColor = Color.White)
+                            .fillMaxWidth()
+                            .background(themeHeaderBrush())
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "تخطي",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 14.sp
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "شاشة البداية السريعة",
-                        color = Color.White,
-                        fontSize = 21.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "جهّز حساباتك الأساسية الآن أو تخطَّ هذه الخطوات وعدّلها لاحقاً في أي وقت.",
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp
-                    )
-                }
-
-                // Linear progress indicator
-                LinearProgressIndicator(
-                    progress = { progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(6.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = Color.White,
-                    trackColor = Color.White.copy(alpha = 0.25f)
-                )
-
-                // Quick jump step pills
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    steps.forEachIndexed { idx, s ->
-                        val active = idx == stepIndex
-                        val done = idx < stepIndex
-                        Surface(
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { stepIndex = idx }
-                                .testTag("setup_step_pill_${s.number}"),
-                            shape = RoundedCornerShape(12.dp),
-                            color = when {
-                                active -> Color.White
-                                done -> Color.White.copy(alpha = 0.28f)
-                                else -> Color.White.copy(alpha = 0.12f)
-                            }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.18f)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(20.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (active) MaterialTheme.colorScheme.primary
-                                            else Color.White.copy(alpha = 0.28f)
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    if (done) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Check,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "${s.number}",
-                                            color = Color.White,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                }
                                 Text(
-                                    text = s.shortTitle,
-                                    color = if (active) MaterialTheme.colorScheme.primary else Color.White,
+                                    text = "الخطوة ${currentStep.number} من ${steps.size}",
+                                    color = Color.White,
                                     fontSize = 12.sp,
-                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.SemiBold,
-                                    maxLines = 1
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = Color.White.copy(alpha = 0.22f)
+                            ) {
+                                Text(
+                                    text = "إلزامي",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
                                 )
                             }
                         }
-                    }
-                }
-            }
 
-            // Step content area
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .imePadding()
-            ) {
-                AnimatedContent(
-                    targetState = stepIndex,
-                    transitionSpec = {
-                        val dir = if (targetState > initialState) -1 else 1
-                        (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 6 * dir })
-                            .togetherWith(fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 6 * dir })
-                    },
-                    label = "setup_step_content"
-                ) { idx ->
-                    val step = steps[idx]
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        Box(
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "الإعداد التعليمي السريع",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = when (currentStep) {
+                                    SetupStep.VISIBLE_QAT_TYPES -> "اختر أسماء الشروات التي تتعامل بها وفعّلها من القائمة أدناه."
+                                    else -> "أدخل اسم الحساب، ثم حدد المكان، ثم رقم الهاتف."
+                                },
+                                color = Color.White.copy(alpha = 0.88f),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+
+                        LinearProgressIndicator(
+                            progress = { progress },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .widthIn(max = 600.dp)
-                                .align(Alignment.CenterHorizontally)
-                        ) {
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(999.dp)),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.25f)
+                        )
+
+                         Row(
+                             modifier = Modifier.fillMaxWidth(),
+                             verticalAlignment = Alignment.CenterVertically,
+                             horizontalArrangement = Arrangement.spacedBy(8.dp)
+                         ) {
+                             Box(
+                                 modifier = Modifier
+                                     .size(36.dp)
+                                     .clip(RoundedCornerShape(10.dp))
+                                     .background(Color.White.copy(alpha = 0.22f)),
+                                 contentAlignment = Alignment.Center
+                             ) {
+                                 Icon(
+                                     imageVector = currentStep.icon,
+                                     contentDescription = null,
+                                     tint = Color.White,
+                                     modifier = Modifier.size(20.dp)
+                                 )
+                             }
+                             Text(
+                                 text = currentStep.title,
+                                 color = Color.White,
+                                 fontSize = 16.sp,
+                                 fontWeight = FontWeight.ExtraBold,
+                                 maxLines = 1,
+                                 overflow = TextOverflow.Ellipsis
+                             )
+                         }
+                     }
+
+                    // Step content area
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        AnimatedContent(
+                            targetState = stepIndex,
+                            transitionSpec = {
+                                val dir = if (targetState > initialState) -1 else 1
+                                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 6 * dir })
+                                    .togetherWith(fadeOut(tween(180)) + slideOutHorizontally(tween(220)) { -it / 6 * dir })
+                            },
+                            label = "setup_step_content"
+                        ) { idx ->
+                            val step = steps[idx]
                             when (step) {
-                                SetupStep.SELLERS -> AccountSetupStepContent(
-                                    step = step,
-                                    kind = "customer",
-                                    accounts = store.customers,
-                                    folders = store.customerFolders,
-                                    namePlaceholder = "مثال: محمد علي / بياع صنعاء",
-                                    emptyHint = "لم يتم إضافة أي حساب بياع بعد"
-                                )
-                                SetupStep.SUPPLIERS -> AccountSetupStepContent(
-                                    step = step,
-                                    kind = "supplier",
-                                    accounts = store.suppliers,
-                                    folders = store.supplierFolders,
-                                    namePlaceholder = "مثال: مورد همدان / رعية",
-                                    emptyHint = "لم يتم إضافة أي حساب مورد بعد"
-                                )
-                                SetupStep.RENT_ACCOUNTS -> AccountSetupStepContent(
-                                    step = step,
-                                    kind = "rentOwner",
-                                    accounts = store.rentOwners,
-                                    folders = store.rentOwnerFolders,
-                                    namePlaceholder = "مثال: إجارات رداع / شحن",
-                                    emptyHint = "لم يتم إضافة أي حساب إجارات بعد"
-                                )
-                                SetupStep.EXPENSE_OWNERS -> AccountSetupStepContent(
-                                    step = step,
-                                    kind = "expenseOwner",
-                                    accounts = store.expenseOwners,
-                                    folders = store.expenseOwnerFolders,
-                                    namePlaceholder = "مثال: عمال المحل / خرج مواد",
-                                    emptyHint = "لم يتم إضافة أي حساب مخروجات بعد"
-                                )
+                                SetupStep.SELLERS, SetupStep.SUPPLIERS, SetupStep.RENT_ACCOUNTS, SetupStep.EXPENSE_OWNERS -> {
+                                    val kind = when (step) {
+                                        SetupStep.SELLERS -> "customer"
+                                        SetupStep.SUPPLIERS -> "supplier"
+                                        SetupStep.RENT_ACCOUNTS -> "rentOwner"
+                                        SetupStep.EXPENSE_OWNERS -> "expenseOwner"
+                                        else -> "customer"
+                                    }
+                                    val accounts = when (step) {
+                                        SetupStep.SELLERS -> store.customers
+                                        SetupStep.SUPPLIERS -> store.suppliers
+                                        SetupStep.RENT_ACCOUNTS -> store.rentOwners
+                                        SetupStep.EXPENSE_OWNERS -> store.expenseOwners
+                                        else -> store.customers
+                                    }
+                                    val folders = when (step) {
+                                        SetupStep.SELLERS -> store.customerFolders
+                                        SetupStep.SUPPLIERS -> store.supplierFolders
+                                        SetupStep.RENT_ACCOUNTS -> store.rentOwnerFolders
+                                        SetupStep.EXPENSE_OWNERS -> store.expenseOwnerFolders
+                                        else -> store.customerFolders
+                                    }
+                                    val placeholder = when (step) {
+                                        SetupStep.SELLERS -> "مثال: محمد علي / بياع صنعاء"
+                                        SetupStep.SUPPLIERS -> "مثال: مورد همدان / رعية"
+                                        SetupStep.RENT_ACCOUNTS -> "مثال: إجارات رداع / شحن"
+                                        SetupStep.EXPENSE_OWNERS -> "مثال: عمال المحل / خرج مواد"
+                                        else -> ""
+                                    }
+                                    val emptyH = when (step) {
+                                        SetupStep.SELLERS -> "لم يتم إضافة أي حساب بياع بعد"
+                                        SetupStep.SUPPLIERS -> "لم يتم إضافة أي حساب مورد بعد"
+                                        SetupStep.RENT_ACCOUNTS -> "لم يتم إضافة أي حساب إجارات بعد"
+                                        SetupStep.EXPENSE_OWNERS -> "لم يتم إضافة أي حساب مخروجات بعد"
+                                        else -> ""
+                                    }
+                                    AccountSetupStepContent(
+                                        step = step,
+                                        kind = kind,
+                                        accounts = accounts,
+                                        folders = folders,
+                                        namePlaceholder = placeholder,
+                                        emptyHint = emptyH,
+                                        accountName = accountNameInput,
+                                        onNameChange = { accountNameInput = it },
+                                        accountPhone = accountPhoneInput,
+                                        onPhoneChange = { accountPhoneInput = it },
+                                        selectedFolderId = accountFolderId,
+                                        onFolderSelected = { accountFolderId = it },
+                                        subStage = accountSubStage,
+                                        onSubStageChange = { accountSubStage = it },
+                                        showPopup = showAccountPopup && idx == stepIndex,
+                                        onShowPopupChange = { showAccountPopup = it },
+                                        scrollState = accountScrollState,
+                                        onShowGuidance = { guidanceMessage = it }
+                                    )
+                                }
                                 SetupStep.VISIBLE_QAT_TYPES -> VisibleQatTypesSetupStepContent(
                                     step = step,
                                     store = store
                                 )
-                                SetupStep.CASHBOXES -> CashboxesSetupStepContent(
-                                    step = step,
-                                    cashboxes = store.cashboxes,
-                                    usedBoxIds = remember(store.cash) {
-                                        store.cash.map { it.boxId }.toSet()
-                                    }
-                                )
                             }
                         }
                     }
-                }
-            }
 
-            // Bottom navigation bar
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
-                shadowElevation = 6.dp
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 600.dp)
-                            .align(Alignment.CenterHorizontally)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    // Bottom navigation bar
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 6.dp
                     ) {
-                        if (stepIndex > 0) {
-                            OutlinedButton(
-                                onClick = { stepIndex-- },
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            Row(
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("setup_prev_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    .fillMaxWidth()
+                                    .widthIn(max = 600.dp)
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("السابق", fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        } else {
-                            OutlinedButton(
-                                onClick = onFinish,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                                    .testTag("setup_bottom_skip_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
-                            ) {
-                                Text("تخطي الإعداد", fontWeight = FontWeight.Bold, maxLines = 1)
-                            }
-                        }
+                                if (stepIndex > 0) {
+                                    OutlinedButton(
+                                        onClick = { stepIndex-- },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("setup_prev_button"),
+                                        shape = RoundedCornerShape(14.dp),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("السابق", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
 
-                        val isLast = stepIndex == steps.lastIndex
-                        Button(
-                            onClick = {
-                                if (isLast) onFinish() else stepIndex++
-                            },
-                            modifier = Modifier
-                                .weight(1.35f)
-                                .heightIn(min = 48.dp)
-                                .testTag("setup_next_button"),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Text(
-                                text = if (isLast) "إنهاء وبدء الاستخدام" else "التالي",
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Icon(
-                                imageVector = if (isLast) Icons.Rounded.Check else Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
+                                val isAccountStep = currentStep in listOf(
+                                    SetupStep.SELLERS, SetupStep.SUPPLIERS, SetupStep.RENT_ACCOUNTS, SetupStep.EXPENSE_OWNERS
+                                )
+                                val isLast = stepIndex == steps.lastIndex
+                                val orderedFoldersForBottom = remember(currentStep, store) {
+                                    val fList = when (currentStep) {
+                                        SetupStep.SELLERS -> store.customerFolders
+                                        SetupStep.SUPPLIERS -> store.supplierFolders
+                                        SetupStep.RENT_ACCOUNTS -> store.rentOwnerFolders
+                                        SetupStep.EXPENSE_OWNERS -> store.expenseOwnerFolders
+                                        else -> emptyList()
+                                    }
+                                    fList.filterNot { isMainFolderName(it.name) } + fList.filter { isMainFolderName(it.name) }
+                                }
+
+                                val currentAccountsCount = when (currentStep) {
+                                    SetupStep.SELLERS -> store.customers.size
+                                    SetupStep.SUPPLIERS -> store.suppliers.size
+                                    SetupStep.RENT_ACCOUNTS -> store.rentOwners.size
+                                    SetupStep.EXPENSE_OWNERS -> store.expenseOwners.size
+                                    else -> 0
+                                }
+
+                                if (isAccountStep && currentAccountsCount > 0) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            accountNameInput = ""
+                                            accountPhoneInput = ""
+                                            accountFolderId = ""
+                                            accountSubStage = 0
+                                            showAccountPopup = true
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("setup_another_account_button"),
+                                        shape = RoundedCornerShape(14.dp)
+                                    ) {
+                                        Text("حساب آخر", fontWeight = FontWeight.Bold, maxLines = 1)
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        if (isAccountStep) {
+                                            if (currentAccountsCount > 0) {
+                                                if (isLast) onFinish() else stepIndex++
+                                            } else {
+                                                accountSubStage = 0
+                                                showAccountPopup = true
+                                            }
+                                        } else {
+                                            if (isLast) {
+                                                val firstMissingIdx = steps.indices.firstOrNull { stepMissingMessage(steps[it]) != null }
+                                                if (firstMissingIdx != null) {
+                                                    stepIndex = firstMissingIdx
+                                                    guidanceMessage = stepMissingMessage(steps[firstMissingIdx])
+                                                } else {
+                                                    onFinish()
+                                                }
+                                            } else {
+                                                val missingMsg = stepMissingMessage(currentStep)
+                                                if (missingMsg != null) {
+                                                    guidanceMessage = missingMsg
+                                                } else {
+                                                    stepIndex++
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(if (isAccountStep && currentAccountsCount > 0) 1.25f else 1.35f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("setup_next_button"),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isAccountStep && currentAccountsCount == 0 -> "إضافة حساب"
+                                            isLast -> "إنهاء وبدء الاستخدام"
+                                            else -> "التالي"
+                                        },
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        imageVector = when {
+                                            isAccountStep && currentAccountsCount == 0 -> Icons.Rounded.Add
+                                            isLast -> Icons.Rounded.Check
+                                            else -> Icons.AutoMirrored.Rounded.ArrowForward
+                                        },
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
 
-        // Toast overlay so feedback messages remain visible inside the wizard
-        if (!toastMsg.isNullOrBlank()) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(bottom = 86.dp, start = 20.dp, end = 20.dp),
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.inverseSurface,
-                shadowElevation = 6.dp
-            ) {
-                Text(
-                    text = toastMsg,
-                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp)
+            // Toast overlay
+            if (!toastMsg.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(bottom = 84.dp, start = 16.dp, end = 16.dp),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.inverseSurface,
+                        shadowElevation = 8.dp
+                    ) {
+                        Text(
+                            text = toastMsg,
+                            color = MaterialTheme.colorScheme.inverseOnSurface,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+
+            guidanceMessage?.let { msg ->
+                SetupGuidanceDialog(
+                    message = msg,
+                    onDismiss = { guidanceMessage = null }
                 )
             }
         }
     }
+}
+
+@Composable
+private fun SetupGuidanceDialog(
+    message: String,
+    onDismiss: () -> Unit
+) {
+    val accent = Color(0xFFD97706)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("setup_guidance_dialog"),
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = "تنبيه إرشادي",
+                    tint = accent,
+                    modifier = Modifier.size(30.dp)
+                )
+            }
+        },
+        title = {
+            Text(
+                text = "تنبيه إرشادي",
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = 17.sp
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                fontSize = 14.sp,
+                lineHeight = 22.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("setup_guidance_ok_button"),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("حسناً", fontWeight = FontWeight.ExtraBold, fontSize = 14.5.sp)
+            }
+        }
+    )
 }
 
 @Composable
@@ -523,6 +682,111 @@ private fun StepIntroCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SetupFolderDropdownField(
+    folders: List<Folder>,
+    selectedFolderId: String,
+    onFolderSelected: (String) -> Unit,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    val selectedName = remember(folders, selectedFolderId) {
+        folders.find { it.id == selectedFolderId }?.name.orEmpty()
+    }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = onExpandedChange,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        OutlinedTextField(
+            value = selectedName.ifBlank { "حدد المكان" },
+            onValueChange = {},
+            readOnly = true,
+            label = { Text("حدد المكان *") },
+            trailingIcon = {
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = if (expanded) "إغلاق قائمة الأماكن" else "فتح قائمة الأماكن",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+            },
+            singleLine = true,
+            shape = RoundedCornerShape(6.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                focusedLabelColor = MaterialTheme.colorScheme.primary,
+                unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedTextColor = if (selectedName.isBlank()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface,
+                unfocusedTextColor = if (selectedName.isBlank()) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurface
+            ),
+            modifier = Modifier
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = true)
+                .fillMaxWidth()
+                .testTag(testTag)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { onExpandedChange(false) }
+        ) {
+            folders.forEach { folder ->
+                val isSelected = folder.id == selectedFolderId
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = folder.name,
+                            fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    },
+                    onClick = {
+                        onFolderSelected(folder.id)
+                        onExpandedChange(false)
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TopPopupDialog(
+    onDismissRequest: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        val view = LocalView.current
+        SideEffect {
+            val window = (view.parent as? DialogWindowProvider)?.window
+            window?.let { win ->
+                win.setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                val lp = win.attributes
+                lp.y = 0
+                lp.width = WindowManager.LayoutParams.MATCH_PARENT
+                @Suppress("DEPRECATION")
+                lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                win.attributes = lp
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp, start = 18.dp, end = 18.dp, bottom = 12.dp),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            content()
+        }
+    }
+}
+
 @Composable
 private fun AccountSetupStepContent(
     step: SetupStep,
@@ -530,111 +794,101 @@ private fun AccountSetupStepContent(
     accounts: List<Account>,
     folders: List<Folder>,
     namePlaceholder: String,
-    emptyHint: String
+    emptyHint: String,
+    accountName: String,
+    onNameChange: (String) -> Unit,
+    accountPhone: String,
+    onPhoneChange: (String) -> Unit,
+    selectedFolderId: String,
+    onFolderSelected: (String) -> Unit,
+    subStage: Int,
+    onSubStageChange: (Int) -> Unit,
+    showPopup: Boolean,
+    onShowPopupChange: (Boolean) -> Unit,
+    scrollState: ScrollState,
+    onShowGuidance: (String) -> Unit
 ) {
     val orderedFolders = remember(folders) {
         folders.filterNot { isMainFolderName(it.name) } + folders.filter { isMainFolderName(it.name) }
     }
-    var name by remember(kind) { mutableStateOf("") }
-    var phone by remember(kind) { mutableStateOf("") }
-    var selectedFolderId by remember(kind) { mutableStateOf("") }
-    var folderError by remember(kind) { mutableStateOf(false) }
+    val cardTitle = remember(step) {
+        when (step) {
+            SetupStep.SELLERS -> "إضافة حساب بياعين"
+            SetupStep.SUPPLIERS -> "إضافة حساب رعية"
+            SetupStep.RENT_ACCOUNTS -> "إضافة حساب إجارات"
+            SetupStep.EXPENSE_OWNERS -> "إضافة حساب مخروجات"
+            else -> step.title
+        }
+    }
+    var folderExpanded by remember(step) { mutableStateOf(false) }
+    val nameFocusRequester = remember(step) { FocusRequester() }
+    val phoneFocusRequester = remember(step) { FocusRequester() }
 
-    val submit: () -> Unit = {
-        val cleanName = name.trim()
-        when {
-            cleanName.isBlank() -> StoreRepository.showToast("أدخل اسم الحساب أولاً")
-            selectedFolderId.isBlank() || orderedFolders.none { it.id == selectedFolderId } -> {
-                folderError = true
-                StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
+    LaunchedEffect(showPopup) {
+        if (showPopup) {
+            delay(140)
+            try {
+                nameFocusRequester.requestFocus()
+            } catch (_: Exception) {
             }
-            accounts.any { it.name.trim().equals(cleanName, ignoreCase = true) } ->
-                StoreRepository.showToast("هذا الحساب موجود مسبقاً")
-            else -> {
-                val createdId = StoreRepository.quickAddAccount(
-                    kind = kind,
-                    name = cleanName,
-                    phone = phone.trim(),
-                    folderId = selectedFolderId
-                )
-                if (createdId == null) {
-                    folderError = true
-                    StoreRepository.showToast("يجب اختيار المجلد أولاً قبل إضافة الحساب")
-                } else {
-                    name = ""
-                    phone = ""
-                    folderError = false
-                    StoreRepository.showToast("تمت إضافة الحساب: $cleanName")
+        } else {
+            folderExpanded = false
+        }
+    }
+
+    LaunchedEffect(subStage, showPopup) {
+        if (showPopup) {
+            when (subStage) {
+                1 -> {
+                    if (orderedFolders.isNotEmpty()) {
+                        folderExpanded = true
+                    }
+                }
+                2 -> {
+                    folderExpanded = false
+                    try {
+                        phoneFocusRequester.requestFocus()
+                    } catch (_: Exception) {
+                    }
                 }
             }
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = MaterialTheme.colorScheme.primary,
+        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+        focusedLabelColor = MaterialTheme.colorScheme.primary,
+        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        focusedContainerColor = Color.Transparent,
+        unfocusedContainerColor = Color.Transparent
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState)
+            .padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         StepIntroCard(step) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.toEnglishDigits() },
-                label = { Text("اسم الحساب *") },
-                placeholder = { Text(namePlaceholder) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("setup_account_name_input_$kind")
-            )
-            OutlinedTextField(
-                value = phone,
-                onValueChange = { phone = it.toEnglishDigits() },
-                label = { Text("رقم الهاتف (اختياري)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Phone,
-                    imeAction = ImeAction.Done
-                ),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("setup_account_phone_input_$kind")
-            )
-            if (orderedFolders.isNotEmpty()) {
-                FolderSelectorField(
-                    folders = orderedFolders,
-                    selectedFolderId = selectedFolderId,
-                    onFolderSelected = {
-                        selectedFolderId = it
-                        folderError = false
-                    },
-                    isError = folderError,
-                    testTag = "setup_account_folder_picker_$kind"
-                )
-                if (folderError) {
-                    Text(
-                        text = "يجب اختيار المجلد أولاً قبل إضافة الحساب.",
-                        color = RedDanger,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            } else {
-                Text(
-                    text = "لا توجد مجلدات متاحة حالياً — أضف مجلداً أولاً لإضافة الحساب.",
-                    color = RedDanger,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
             Button(
-                onClick = submit,
+                onClick = {
+                    onNameChange("")
+                    onPhoneChange("")
+                    onFolderSelected("")
+                    onSubStageChange(0)
+                    onShowPopupChange(true)
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
-                    .testTag("setup_add_button_$kind"),
+                    .testTag("setup_open_account_popup_button_$kind"),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("إضافة الحساب", fontWeight = FontWeight.ExtraBold)
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(cardTitle, fontWeight = FontWeight.ExtraBold)
             }
         }
 
@@ -643,211 +897,226 @@ private fun AccountSetupStepContent(
             emptyHint = emptyHint,
             emptyIcon = step.icon
         ) {
-            accounts.forEach { acc ->
-                val canDelete = acc.balance == 0.0 &&
-                    acc.transactions.isEmpty() &&
-                    acc.dayInvoices.isEmpty() &&
-                    acc.transfers.isEmpty()
-                val folderName = orderedFolders.find { it.id == acc.folderId }?.name
-                val sub = listOfNotNull(
-                    folderName?.takeIf { it.isNotBlank() },
-                    acc.phone.takeIf { it.isNotBlank() }
-                ).joinToString(" • ").takeIf { it.isNotBlank() }
-                SetupRowItem(
-                    icon = step.icon,
-                    title = acc.name,
-                    subtitle = sub,
-                    onDelete = if (canDelete) {
-                        {
-                            StoreRepository.deleteAccount(kind, acc.id)
-                            StoreRepository.showToast("تم حذف الحساب")
-                        }
-                    } else null
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun QatItemsSetupStepContent(
-    step: SetupStep,
-    items: List<StoreItem>,
-    groups: List<ItemGroup>,
-    units: List<String>,
-    usedItemIds: Set<Long>
-) {
-    var name by remember { mutableStateOf("") }
-    var selectedUnit by remember(units) { mutableStateOf(units.firstOrNull() ?: "حبة") }
-    var expenseUnitsStr by remember { mutableStateOf("1") }
-
-    val submit: () -> Unit = {
-        val cleanName = name.trim()
-        val parsedUnits = expenseUnitsStr.trim().ifBlank { "1" }.toDoubleOrNull()
-        when {
-            cleanName.isBlank() -> StoreRepository.showToast("أدخل اسم نوع القات أولاً")
-            parsedUnits == null || parsedUnits <= 0.0 ->
-                StoreRepository.showToast("أدخل عدداً صحيحاً أكبر من صفر لكل حبة")
-            items.any { it.name.trim().equals(cleanName, ignoreCase = true) } ->
-                StoreRepository.showToast("هذا الاسم موجود مسبقاً")
-            else -> {
-                StoreRepository.update { st ->
-                    val resolvedUnit = selectedUnit.ifBlank { "حبة" }
-                    if (st.itemGroups.isEmpty()) {
-                        st.itemGroups.add(
-                            ItemGroup(
-                                id = System.currentTimeMillis(),
-                                name = "أنواع القات",
-                                unit = resolvedUnit
-                            )
-                        )
-                    }
-                    val cat = st.itemGroups.first().name
-                    val firstWh = st.warehouses.firstOrNull()?.id ?: 1L
-                    val nextId = maxOf(
-                        System.currentTimeMillis(),
-                        (st.items.maxOfOrNull { it.id } ?: 0L) + 1L
-                    )
-                    st.items.add(
-                        StoreItem(
-                            id = nextId,
-                            name = cleanName,
-                            barcode = "",
-                            category = cat,
-                            unit = resolvedUnit,
-                            cost = 0.0,
-                            margin = 0.0,
-                            price = 0.0,
-                            min = 5.0,
-                            stock = mutableMapOf(firstWh to 0.0),
-                            expenseUnitsPerPiece = parsedUnits
-                        )
-                    )
-                }
-                name = ""
-                expenseUnitsStr = "1"
-                StoreRepository.showToast("تمت إضافة نوع القات: $cleanName")
-            }
-        }
-    }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StepIntroCard(step) {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.toEnglishDigits() },
-                label = { Text("اسم نوع القات *") },
-                placeholder = { Text("مثال: صبري / برعي / صغير") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("setup_qat_item_name_input")
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (accounts.isEmpty()) {
                 Text(
-                    text = "وحدة القياس",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
+                    text = emptyHint,
+                    fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    units.forEach { u ->
-                        val active = u == selectedUnit
-                        FilterChip(
-                            selected = active,
-                            onClick = { selectedUnit = u },
-                            label = { Text(u, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
-                            modifier = Modifier.heightIn(min = 48.dp)
-                        )
-                    }
-                }
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "تحديد الاحتساب في الخرج",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    OutlinedTextField(
-                        value = expenseUnitsStr,
-                        onValueChange = { expenseUnitsStr = it.toEnglishDigits() },
-                        label = { Text("العدد لكل حبة") },
-                        placeholder = { Text("مثال: 1 أو 2 أو 4") },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Decimal,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                        singleLine = true,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("setup_qat_item_expense_units_input")
-                    )
-                    Text(
-                        text = "أي كل كم حبات يساوي 1 حبة ويضاف عليها خرج حبة واحدة",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                accounts.forEach { acc ->
+                    val canDelete = acc.balance == 0.0 &&
+                        acc.transactions.isEmpty() &&
+                        acc.dayInvoices.isEmpty() &&
+                        acc.transfers.isEmpty()
+                    val folderName = orderedFolders.find { it.id == acc.folderId }?.name
+                    val sub = listOfNotNull(
+                        folderName?.takeIf { it.isNotBlank() },
+                        acc.phone.takeIf { it.isNotBlank() }
+                    ).joinToString(" • ").takeIf { it.isNotBlank() }
+                    SetupRowItem(
+                        icon = step.icon,
+                        title = acc.name,
+                        subtitle = sub,
+                        onDelete = if (canDelete) {
+                            {
+                                StoreRepository.deleteAccount(kind, acc.id)
+                                StoreRepository.showToast("تم حذف الحساب")
+                            }
+                        } else null
                     )
                 }
-            }
-            Button(
-                onClick = submit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("setup_add_qat_item_button"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("إضافة نوع القات", fontWeight = FontWeight.ExtraBold)
             }
         }
+    }
 
-        AddedItemsCard(
-            title = "أسماء القات الحالية (${items.size})",
-            emptyHint = "لم يتم إضافة أي نوع قات بعد",
-            emptyIcon = step.icon
+    if (showPopup) {
+        TopPopupDialog(
+            onDismissRequest = {
+                folderExpanded = false
+                onShowPopupChange(false)
+                onSubStageChange(if (accounts.isNotEmpty()) 3 else 0)
+            }
         ) {
-            items.forEach { itm ->
-                val canDelete = itm.id !in usedItemIds && StoreRepository.totalQty(itm) == 0.0
-                val ratio = itm.expenseUnitsPerPiece.let { if (it > 0.0) it else 1.0 }
-                val ratioLabel = "الخرج: كل ${StoreRepository.fmt(ratio)} = 1 حبة"
-                val sub = listOfNotNull(
-                    "الوحدة: ${itm.unit}",
-                    ratioLabel,
-                    groups.find { it.name == itm.category }?.name?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ")
-                SetupRowItem(
-                    icon = step.icon,
-                    title = itm.name,
-                    subtitle = sub,
-                    onDelete = if (canDelete) {
-                        {
-                            StoreRepository.update { st ->
-                                st.items.removeAll { it.id == itm.id }
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 440.dp)
+                    .testTag("setup_account_input_card_$kind"),
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+                shadowElevation = 10.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Text(
+                        text = cardTitle,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp)
+                    )
+
+                    OutlinedTextField(
+                        value = accountName,
+                        onValueChange = { onNameChange(it.toEnglishDigits()) },
+                        label = { Text("اسم الحساب *") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = fieldColors,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        keyboardActions = KeyboardActions(onNext = {
+                            if (orderedFolders.isNotEmpty()) {
+                                onSubStageChange(1)
+                                folderExpanded = true
+                            } else {
+                                try {
+                                    phoneFocusRequester.requestFocus()
+                                } catch (_: Exception) {
+                                }
                             }
-                            StoreRepository.showToast("تم حذف نوع القات")
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(nameFocusRequester)
+                            .testTag("setup_account_name_input_$kind")
+                    )
+
+                    if (orderedFolders.isNotEmpty()) {
+                        SetupFolderDropdownField(
+                            folders = orderedFolders,
+                            selectedFolderId = selectedFolderId,
+                            onFolderSelected = { id ->
+                                onFolderSelected(id)
+                                if (accountName.isNotBlank() && subStage < 2) {
+                                    onSubStageChange(2)
+                                }
+                            },
+                            expanded = folderExpanded,
+                            onExpandedChange = { folderExpanded = it },
+                            testTag = "setup_account_folder_picker_$kind"
+                        )
+                    } else {
+                        Text(
+                            text = "لا توجد أماكن متاحة حالياً — أضف مكاناً أولاً.",
+                            color = RedDanger,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    OutlinedTextField(
+                        value = accountPhone,
+                        onValueChange = { onPhoneChange(it.toEnglishDigits()) },
+                        label = { Text("رقم الهاتف") },
+                        singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = fieldColors,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            if (accountName.isNotBlank() && selectedFolderId.isNotBlank()) {
+                                onSubStageChange(2)
+                            }
+                        }),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(phoneFocusRequester)
+                            .testTag("setup_account_phone_input_$kind")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = {
+                                onNameChange("")
+                                onPhoneChange("")
+                                onFolderSelected("")
+                                folderExpanded = false
+                                onShowPopupChange(false)
+                                onSubStageChange(if (accounts.isNotEmpty()) 3 else 0)
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("setup_card_cancel_account_button_$kind"),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "إلغاء",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
-                    } else null
-                )
+
+                        Button(
+                            onClick = {
+                                val cleanName = accountName.trim()
+                                when {
+                                    cleanName.isBlank() -> onShowGuidance("يرجى إدخال اسم الحساب أولاً.")
+                                    selectedFolderId.isBlank() -> {
+                                        if (orderedFolders.isEmpty()) {
+                                            onShowGuidance("لا توجد أماكن متاحة حالياً — أضف مكاناً أولاً.")
+                                        } else {
+                                            onShowGuidance("يرجى تحديد المكان أولاً.")
+                                            folderExpanded = true
+                                        }
+                                    }
+                                    else -> {
+                                        val created = StoreRepository.quickAddAccount(
+                                            kind = kind,
+                                            name = cleanName,
+                                            phone = accountPhone.trim(),
+                                            folderId = selectedFolderId
+                                        )
+                                        if (created != null) {
+                                            StoreRepository.showToast("تمت إضافة الحساب: $cleanName")
+                                            onNameChange("")
+                                            onPhoneChange("")
+                                            onFolderSelected("")
+                                            folderExpanded = false
+                                            onSubStageChange(3)
+                                            onShowPopupChange(false)
+                                        } else {
+                                            onShowGuidance("تعذر إضافة الحساب، تأكد من اختيار المكان.")
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("setup_card_add_account_button_$kind"),
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 26.dp, vertical = 10.dp)
+                        ) {
+                            Text(
+                                text = "إضافة",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -863,89 +1132,122 @@ private fun VisibleQatTypesSetupStepContent(
     }
     val activeCount = allTypes.count { StoreRepository.isQatTypeVisible(store.settings, it) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         StepIntroCard(step) {
-            Text(
-                text = "المفعّلة حالياً: $activeCount من ${allTypes.size} — الإخفاء لا يحذف أي بيانات سابقة ويمكنك التعديل دائماً.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Button(
-                onClick = {
-                    StoreRepository.setAllQatTypesVisible(true)
-                    StoreRepository.showToast("تم تفعيل جميع الشروات")
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("setup_qat_enable_all"),
-                shape = RoundedCornerShape(14.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("تفعيل الكل", fontWeight = FontWeight.Bold)
-            }
-            OutlinedButton(
-                onClick = {
-                    StoreRepository.setAllQatTypesVisible(false)
-                    StoreRepository.showToast("تم إخفاء جميع الشروات")
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .testTag("setup_qat_disable_all"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Text("إخفاء الكل", fontWeight = FontWeight.Bold)
-            }
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            allTypes.forEachIndexed { idx, typeName ->
-                val isEnabled = StoreRepository.isQatTypeVisible(store.settings, typeName)
+                Text(
+                    text = "أنواع الشروات المتاحة",
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontSize = 14.sp
+                )
                 Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .clickable {
-                            StoreRepository.setQatTypeVisible(typeName, !isEnabled)
-                        }
-                        .testTag("setup_qat_type_row_$idx"),
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isEnabled) GreenSuccess.copy(alpha = 0.5f)
-                        else MaterialTheme.colorScheme.outlineVariant
-                    ),
-                    shadowElevation = 1.dp
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
                 ) {
-                    Row(
+                    Text(
+                        text = "$activeCount من ${allTypes.size} مفعّلة",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            if (allTypes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            StoreRepository.setAllQatTypesVisible(true)
+                            StoreRepository.showToast("تم تفعيل جميع الشروات")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("setup_qat_enable_all"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("تفعيل الكل", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            StoreRepository.setAllQatTypesVisible(false)
+                            StoreRepository.showToast("تم إيقاف جميع الشروات")
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("setup_qat_disable_all"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Text("إيقاف الكل", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        AddedItemsCard(
+            title = "أسماء الشروات (${allTypes.size})",
+            emptyHint = "لا توجد شروات مضافة حالياً",
+            emptyIcon = step.icon
+        ) {
+            if (allTypes.isEmpty()) {
+                Text(
+                    text = "لا توجد أنواع شروات مسجلة حالياً.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 13.sp
+                )
+            } else {
+                allTypes.forEachIndexed { idx, typeName ->
+                    val isEnabled = StoreRepository.isQatTypeVisible(store.settings, typeName)
+                    Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                            .heightIn(min = 52.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable {
+                                val next = !isEnabled
+                                StoreRepository.setQatTypeVisible(typeName, next)
+                                StoreRepository.showToast(if (next) "تم تفعيل: $typeName" else "تم إيقاف: $typeName")
+                            }
+                            .testTag("setup_qat_type_row_$idx"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isEnabled) {
+                            GreenSuccess.copy(alpha = 0.06f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isEnabled) GreenSuccess.copy(alpha = 0.55f)
+                            else MaterialTheme.colorScheme.outlineVariant
+                        )
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            modifier = Modifier.weight(1f)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(
-                                        if (isEnabled) GreenSuccess.copy(alpha = 0.14f)
-                                        else MaterialTheme.colorScheme.surfaceVariant
-                                    ),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Eco,
@@ -953,193 +1255,31 @@ private fun VisibleQatTypesSetupStepContent(
                                     tint = if (isEnabled) GreenSuccess else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(20.dp)
                                 )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = typeName,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isEnabled) "مفعّلة" else "متوقفة",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isEnabled) GreenSuccess else RedDanger
+                                    )
+                                }
                             }
-                            Column {
-                                Text(
-                                    text = typeName,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    fontSize = 15.sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (isEnabled) "مفعّل" else "مخفي",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isEnabled) GreenSuccess else RedDanger
-                                )
-                            }
+                            Switch(
+                                checked = isEnabled,
+                                onCheckedChange = { checked ->
+                                    StoreRepository.setQatTypeVisible(typeName, checked)
+                                    StoreRepository.showToast(if (checked) "تم تفعيل: $typeName" else "تم إيقاف: $typeName")
+                                },
+                                modifier = Modifier.testTag("setup_qat_type_switch_$idx")
+                            )
                         }
-                        Switch(
-                            checked = isEnabled,
-                            onCheckedChange = { checked ->
-                                StoreRepository.setQatTypeVisible(typeName, checked)
-                            },
-                            modifier = Modifier.testTag("setup_toggle_qat_type_$idx")
-                        )
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CashboxesSetupStepContent(
-    step: SetupStep,
-    cashboxes: List<Cashbox>,
-    usedBoxIds: Set<Long>
-) {
-    val northBoxes = remember(cashboxes) { cashboxes.filter { it.scope == "main" } }
-    val southBoxes = remember(cashboxes) { cashboxes.filter { it.scope == "south" } }
-
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        StepIntroCard(step) {
-            Text(
-                text = "لا توجد صناديق افتراضية؛ أضف صناديقك الخاصة في الشمال والجنوب بالأسماء التي تريدها.",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        CashboxScopeCard(
-            title = "صناديق صرافين الشمال",
-            subtitle = "العملة الأساسية: يمني قديم",
-            placeholder = "مثال: الكريمي شمال / النجم",
-            scope = "main",
-            boxes = northBoxes,
-            usedBoxIds = usedBoxIds
-        )
-
-        CashboxScopeCard(
-            title = "صناديق صرافين الجنوب",
-            subtitle = "العملة الأساسية: يمني جديد",
-            placeholder = "مثال: الكريمي جنوب / البسيري",
-            scope = "south",
-            boxes = southBoxes,
-            usedBoxIds = usedBoxIds
-        )
-    }
-}
-
-@Composable
-private fun CashboxScopeCard(
-    title: String,
-    subtitle: String,
-    placeholder: String,
-    scope: String,
-    boxes: List<Cashbox>,
-    usedBoxIds: Set<Long>
-) {
-    var boxName by remember(scope) { mutableStateOf("") }
-
-    val submit: () -> Unit = {
-        val cleanName = boxName.trim()
-        when {
-            cleanName.isBlank() -> StoreRepository.showToast("أدخل اسم الصندوق أولاً")
-            boxes.any { it.name.trim().equals(cleanName, ignoreCase = true) } ->
-                StoreRepository.showToast("هذا الصندوق موجود مسبقاً")
-            else -> {
-                StoreRepository.quickAddCashbox(cleanName, scope)
-                boxName = ""
-                StoreRepository.showToast("تمت إضافة الصندوق: $cleanName")
-            }
-        }
-    }
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 1.dp
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AccountBalance,
-                        contentDescription = title,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(title, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                    Text(subtitle, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = "${boxes.size}",
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            OutlinedTextField(
-                value = boxName,
-                onValueChange = { boxName = it.toEnglishDigits() },
-                label = { Text("اسم الصندوق / الصراف") },
-                placeholder = { Text(placeholder) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { submit() }),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("setup_cashbox_input_$scope")
-            )
-
-            Button(
-                onClick = submit,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .testTag("setup_add_cashbox_button_$scope"),
-                shape = RoundedCornerShape(14.dp)
-            ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("إضافة صندوق", fontWeight = FontWeight.ExtraBold)
-            }
-
-            if (boxes.isEmpty()) {
-                Text(
-                    text = if (scope == "south") "لم تتم إضافة أي صندوق في الجنوب بعد" else "لم تتم إضافة أي صندوق في الشمال بعد",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            } else {
-                boxes.forEach { b ->
-                    val canDelete = b.opening == 0.0 && b.id !in usedBoxIds
-                    SetupRowItem(
-                        icon = Icons.Rounded.AccountBalance,
-                        title = b.name,
-                        subtitle = if (scope == "south") "صرافين الجنوب" else "صرافين الشمال",
-                        onDelete = if (canDelete) {
-                            {
-                                val err = StoreRepository.deleteCashbox(b.id)
-                                StoreRepository.showToast(err ?: "تم حذف الصندوق")
-                            }
-                        } else null
-                    )
                 }
             }
         }
@@ -1157,41 +1297,23 @@ private fun AddedItemsCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        shadowElevation = 1.dp
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 text = title,
-                fontSize = 13.5.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = MaterialTheme.colorScheme.onSurface
+                fontSize = 14.5.sp,
+                color = MaterialTheme.colorScheme.primary
             )
-            // Peek if content emits nothing by checking inside caller? Let caller handle empty message cleanly:
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             content()
-            if (title.endsWith("(0)")) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = emptyIcon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Text(
-                        text = emptyHint,
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
         }
     }
 }
@@ -1200,60 +1322,58 @@ private fun AddedItemsCard(
 private fun SetupRowItem(
     icon: ImageVector,
     title: String,
-    subtitle: String? = null,
-    onDelete: (() -> Unit)? = null
+    subtitle: String?,
+    onDelete: (() -> Unit)?
 ) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 12.dp, end = if (onDelete != null) 4.dp else 12.dp, top = 8.dp, bottom = 8.dp),
+                .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
+                    .size(38.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)),
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(18.dp)
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
             if (onDelete != null) {
-                IconButton(onClick = onDelete) {
+                IconButton(
+                    onClick = onDelete
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "حذف $title",
+                        contentDescription = "حذف",
                         tint = RedDanger,
                         modifier = Modifier.size(20.dp)
                     )
@@ -1262,3 +1382,4 @@ private fun SetupRowItem(
         }
     }
 }
+

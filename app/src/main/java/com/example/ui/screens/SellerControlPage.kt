@@ -2,11 +2,14 @@ package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -15,8 +18,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
@@ -28,7 +35,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -40,7 +49,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.*
 import com.example.ui.AndroidActions
+import com.example.ui.LongPressSheetDialog
+import com.example.ui.LpSheetItem
 import com.example.ui.PrintHtmlBusinessTemplates
+import com.example.ui.PrintHtmlTemplates
+import com.example.ui.formatDmyDash
 import com.example.ui.formatDmySlash
 import kotlin.math.abs
 
@@ -73,9 +86,11 @@ private data class ControlRow(
     val note: String,
     val pending: Boolean,
     val groupId: String? = null,
-    val balance: Double = 0.0
+    val balance: Double = 0.0,
+    val txnIndex: Int = -1
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SellerControlPage(
     customer: Account,
@@ -84,8 +99,8 @@ fun SellerControlPage(
     onBack: () -> Unit,
     onOpenRemit: (String) -> Unit = {}
 ) {
-    BackHandler(onBack = onBack)
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val baseCur = StoreRepository.accountKindCurrency(store, "customer")
     val money: (Double) -> String = { v -> StoreRepository.fmtAmount(v, baseCur) }
 
@@ -99,7 +114,19 @@ fun SellerControlPage(
     var pendingPostTarget by remember { mutableStateOf<ControlRow?>(null) }
     var showPayProfitDialog by remember { mutableStateOf(false) }
     var showPayFromProfitPartnerDialog by remember { mutableStateOf(false) }
+    var showPayToRentAccountDialog by remember { mutableStateOf(false) }
+    var showSalesActionsSheet by remember { mutableStateOf(false) }
     var showSendProfitDialog by remember { mutableStateOf(false) }
+
+    var longPressedRow by remember(kind, customer.id) { mutableStateOf<ControlRow?>(null) }
+    var editTargetRow by remember(kind, customer.id) { mutableStateOf<ControlRow?>(null) }
+    var deleteConfirmIndices by remember(kind, customer.id) { mutableStateOf<Set<Int>?>(null) }
+    var selectedIndices by remember(kind, customer.id) { mutableStateOf(setOf<Int>()) }
+    val inSelectionMode = selectedIndices.isNotEmpty()
+
+    BackHandler {
+        if (inSelectionMode) selectedIndices = emptySet() else onBack()
+    }
 
     val typeLabel = CTL_TYPES[kind] ?: ""
     val titleLabel = CTL_TITLES[kind] ?: ""
@@ -118,35 +145,35 @@ fun SellerControlPage(
     }
 
     val allPosted = remember(customer.transactions, store.dayGroups, kind, refreshTick) {
-        customer.transactions
-            .filter { t -> StoreRepository.isSellerControlTxn(t, kind) }
-            .map { t ->
-                val v = abs(t.debit - t.credit)
-                val rowType = if (t.debit >= t.credit) "لكم" else "عليكم"
-                val grp = when {
-                    t.groupId.isNotBlank() -> store.dayGroups.find { it.id == t.groupId }
-                    t.id.startsWith("TR-SALES-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-SALES-") }
-                    t.id.startsWith("TR-P1-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-P1-") }
-                    t.id.startsWith("TR-P2-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-P2-") }
-                    else -> null
-                }
-                val detailNote = if (grp != null && (grp.start.isNotBlank() || grp.end.isNotBlank())) {
-                    val startTxt = formatDmySlash(grp.start.ifBlank { t.date })
-                    val endTxt = formatDmySlash(grp.end.ifBlank { t.date })
-                    "من تاريخ $startTxt\nإلى تاريخ $endTxt"
-                } else {
-                    listOf(t.note, t.ref).filter { it.isNotBlank() }.distinct().joinToString(" — ")
-                }
-                ControlRow(
-                    date = t.date,
-                    type = rowType,
-                    amount = if (t.debit >= t.credit) v else -v,
-                    debit = t.debit,
-                    credit = t.credit,
-                    note = detailNote,
-                    pending = false
-                )
+        customer.transactions.mapIndexedNotNull { idx, t ->
+            if (!StoreRepository.isSellerControlTxn(t, kind)) return@mapIndexedNotNull null
+            val v = abs(t.debit - t.credit)
+            val rowType = if (t.debit >= t.credit) "لكم" else "عليكم"
+            val grp = when {
+                t.groupId.isNotBlank() -> store.dayGroups.find { it.id == t.groupId }
+                t.id.startsWith("TR-SALES-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-SALES-") }
+                t.id.startsWith("TR-P1-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-P1-") }
+                t.id.startsWith("TR-P2-") -> store.dayGroups.find { it.id == t.id.removePrefix("TR-P2-") }
+                else -> null
             }
+            val detailNote = if (grp != null && (grp.start.isNotBlank() || grp.end.isNotBlank())) {
+                val startTxt = formatDmySlash(grp.start.ifBlank { t.date })
+                val endTxt = formatDmySlash(grp.end.ifBlank { t.date })
+                "من تاريخ $startTxt\nإلى تاريخ $endTxt"
+            } else {
+                listOf(t.note, t.ref).filter { it.isNotBlank() }.distinct().joinToString(" — ")
+            }
+            ControlRow(
+                date = t.date,
+                type = rowType,
+                amount = if (t.debit >= t.credit) v else -v,
+                debit = t.debit,
+                credit = t.credit,
+                note = detailNote,
+                pending = false,
+                txnIndex = idx
+            )
+        }
     }
 
     val prevBalance = remember(allPosted, periodFilter, currentMonthPrefix, currentYearPrefix) {
@@ -198,7 +225,9 @@ fun SellerControlPage(
                     amount = r.amount,
                     note = r.note,
                     pending = r.pending,
-                    balance = r.balance
+                    balance = r.balance,
+                    debit = r.debit,
+                    credit = r.credit
                 )
             }
         )
@@ -238,25 +267,7 @@ fun SellerControlPage(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                 )
-                val actionDesc = when (kind) {
-                    "sales" -> "تسديد من حسابات الأرباح والسحوبات للمورد والبياع"
-                    "p1" -> "إرسال ربح المورد"
-                    else -> "إرسال إلى ربح البياع"
-                }
-                val openPrimaryAction: () -> Unit = {
-                    when (kind) {
-                        "sales" -> showPayFromProfitPartnerDialog = true
-                        else -> showSendProfitDialog = true
-                    }
-                }
-                CtlHeaderIconBtn(Icons.Default.Edit, actionDesc, "ctl_icon_edit", openPrimaryAction)
-                CtlHeaderIconBtn(Icons.Default.Check, "ترحيل المعلّق", "control_page_post_all_button", postAllPending)
                 CtlHeaderIconBtn(Icons.Default.Print, "طباعة", "control_page_print_button", printNow)
-                CtlHeaderIconBtn(Icons.Default.SwapHoriz, actionDesc, "ctl_icon_transfer", openPrimaryAction)
-                CtlHeaderIconBtn(Icons.Default.Sync, "تحديث", "ctl_icon_sync") {
-                    refreshTick++
-                    StoreRepository.showToast("تم التحديث")
-                }
             }
 
             // Scrollable main content
@@ -355,6 +366,69 @@ fun SellerControlPage(
                     }
                 }
 
+                // Multi-select toolbar when one or more rows are selected
+                if (inSelectionMode) {
+                    val selectableIndices = shownRows.filter { !it.pending && it.txnIndex >= 0 }.map { it.txnIndex }.toSet()
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = CtlNavyBar,
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { selectedIndices = emptySet() },
+                                modifier = Modifier.testTag("ctl_selection_clear_btn")
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "إلغاء التحديد", tint = Color.White)
+                            }
+                            Text(
+                                text = "المحدد: ${selectedIndices.size}",
+                                color = Color.White,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = { selectedIndices = selectableIndices },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ctl_selection_all_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.SelectAll,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("الكل", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                            TextButton(
+                                onClick = { deleteConfirmIndices = selectedIndices },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("ctl_selection_delete_btn")
+                            ) {
+                                Icon(
+                                    Icons.Default.Delete,
+                                    contentDescription = null,
+                                    tint = Color(0xFFFCA5A5),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text("مسح", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
                 // 4-Column Navy-Header Card Table
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -403,13 +477,29 @@ fun SellerControlPage(
                                     Text("رصيد سابق", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                                     Text("—", fontSize = 11.5.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                                     Text("ما قبل الفترة", fontSize = 11.5.sp, color = Color(0xFF475569), modifier = Modifier.weight(1.4f), textAlign = TextAlign.Center)
-                                    Text(money(prevBalance), fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = CtlNavyBar, modifier = Modifier.weight(1.1f), textAlign = TextAlign.Center)
+                                    Text(
+                                        text = money(prevBalance),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = when {
+                                            prevBalance > 0.0 -> BranchGreen
+                                            prevBalance < 0.0 -> BranchRed
+                                            else -> Color(0xFF1E293B)
+                                        },
+                                        modifier = Modifier.weight(1.1f),
+                                        textAlign = TextAlign.Center
+                                    )
                                 }
                                 HorizontalDivider(color = Color(0xFFE2E8F0))
                             }
 
                             shownRows.forEachIndexed { idx, r ->
-                                val rowBg = if (idx % 2 == 1) Color(0xFFF8FAFC) else Color.White
+                                val isSelected = !r.pending && r.txnIndex >= 0 && r.txnIndex in selectedIndices
+                                val rowBg = when {
+                                    isSelected -> CtlNavyBar.copy(alpha = 0.12f)
+                                    idx % 2 == 1 -> Color(0xFFF8FAFC)
+                                    else -> Color.White
+                                }
                                 val valueColor = when {
                                     r.debit > r.credit -> BranchGreen
                                     r.credit > r.debit -> BranchRed
@@ -420,17 +510,47 @@ fun SellerControlPage(
                                         .fillMaxWidth()
                                         .background(rowBg)
                                         .alpha(if (r.pending) 0.72f else 1f)
-                                        .clickable(enabled = r.pending && r.groupId != null) {
-                                            pendingPostTarget = r
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (inSelectionMode && !r.pending && r.txnIndex >= 0) {
+                                                    selectedIndices = if (isSelected) {
+                                                        selectedIndices - r.txnIndex
+                                                    } else {
+                                                        selectedIndices + r.txnIndex
+                                                    }
+                                                } else if (r.pending && r.groupId != null) {
+                                                    pendingPostTarget = r
+                                                }
+                                            },
+                                            onLongClick = {
+                                                if (!r.pending && r.txnIndex >= 0) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    longPressedRow = r
+                                                }
+                                            }
+                                        )
+                                        .padding(horizontal = 8.dp, vertical = 10.dp)
+                                        .testTag("ctl_txn_row_$idx"),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(
                                         modifier = Modifier.weight(1f),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
-                                        Text(r.type, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = valueColor, textAlign = TextAlign.Center)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.CheckCircle,
+                                                    contentDescription = "محدد",
+                                                    tint = CtlNavyBar,
+                                                    modifier = Modifier.size(13.dp)
+                                                )
+                                            }
+                                            Text(r.type, fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = valueColor, textAlign = TextAlign.Center)
+                                        }
                                         Text(formatDmySlash(r.date), fontSize = 9.5.sp, color = Color(0xFF64748B), textAlign = TextAlign.Center)
                                     }
                                     Text(
@@ -455,7 +575,12 @@ fun SellerControlPage(
                                         text = if (r.pending) "—" else money(r.balance),
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (r.pending) Color(0xFF64748B) else CtlNavyBar,
+                                        color = when {
+                                            r.pending -> Color(0xFF64748B)
+                                            r.balance > 0.0 -> BranchGreen
+                                            r.balance < 0.0 -> BranchRed
+                                            else -> Color(0xFF1E293B)
+                                        },
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.weight(1.1f)
                                     )
@@ -473,39 +598,28 @@ fun SellerControlPage(
                     .fillMaxWidth()
                     .navigationBarsPadding()
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    when (kind) {
-                        "sales" -> {
-                            CtlFloatingPill(
-                                text = "تسديد من حسابات الأرباح",
-                                testTag = "sales_pay_profit_btn",
-                                modifier = Modifier.weight(1.3f)
-                            ) { showPayFromProfitPartnerDialog = true }
-                            CtlFloatingPill(
-                                text = "استلام من بياع",
-                                testTag = "sales_receive_seller_btn",
-                                modifier = Modifier.weight(1f)
-                            ) { onOpenRemit("customer") }
-                        }
+                if (kind != "sales") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        when (kind) {
+                            "p1" -> {
+                                CtlFloatingPill(
+                                    text = "إرسال ربح المورد",
+                                    testTag = "p1_send_supplier_profit_btn"
+                                ) { showSendProfitDialog = true }
+                            }
 
-                        "p1" -> {
-                            CtlFloatingPill(
-                                text = "إرسال ربح المورد",
-                                testTag = "p1_send_supplier_profit_btn"
-                            ) { showSendProfitDialog = true }
-                        }
-
-                        "p2" -> {
-                            CtlFloatingPill(
-                                text = "إرسال إلى ربح البياع",
-                                testTag = "p2_send_seller_profit_btn"
-                            ) { showSendProfitDialog = true }
+                            "p2" -> {
+                                CtlFloatingPill(
+                                    text = "إرسال إلى ربح البياع",
+                                    testTag = "p2_send_seller_profit_btn"
+                                ) { showSendProfitDialog = true }
+                            }
                         }
                     }
                 }
@@ -543,6 +657,34 @@ fun SellerControlPage(
                         )
                     }
                 }
+            }
+        }
+
+        if (kind == "sales") {
+            val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+            FloatingActionButton(
+                onClick = { showSalesActionsSheet = true },
+                shape = CircleShape,
+                containerColor = CtlNavyBar,
+                contentColor = Color.White,
+                elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 6.dp, pressedElevation = 10.dp),
+                modifier = Modifier
+                    .align(if (isRtl) Alignment.BottomEnd else Alignment.BottomStart)
+                    .padding(
+                        start = if (isRtl) 0.dp else 16.dp,
+                        end = if (isRtl) 16.dp else 0.dp,
+                        bottom = 60.dp
+                    )
+                    .navigationBarsPadding()
+                    .size(56.dp)
+                    .testTag("sales_actions_circular_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Add,
+                    contentDescription = "عمليات وحوالات المبيعات",
+                    tint = Color.White,
+                    modifier = Modifier.size(28.dp)
+                )
             }
         }
     }
@@ -616,6 +758,36 @@ fun SellerControlPage(
         )
     }
 
+    if (showSalesActionsSheet && kind == "sales") {
+        LongPressSheetDialog(
+            title = "حوالات المبيعات — ${customer.name}",
+            items = listOf(
+                LpSheetItem("💵", "استلام من بياع") {
+                    showSalesActionsSheet = false
+                    onOpenRemit("customer")
+                },
+                LpSheetItem("🔄", "تسديد من حساب الأرباح") {
+                    showSalesActionsSheet = false
+                    showPayFromProfitPartnerDialog = true
+                },
+                LpSheetItem("🏠", "تسديد إلى حساب إجارات") {
+                    showSalesActionsSheet = false
+                    showPayToRentAccountDialog = true
+                }
+            ),
+            onDismiss = { showSalesActionsSheet = false }
+        )
+    }
+
+    if (showPayToRentAccountDialog && kind == "sales") {
+        PaySellerToRentAccountDialog(
+            customer = customer,
+            store = store,
+            onSaved = { refreshTick++ },
+            onDismiss = { showPayToRentAccountDialog = false }
+        )
+    }
+
     if (showPayFromProfitPartnerDialog && kind == "sales") {
         PaySellerFromProfitPartnerDialog(
             customer = customer,
@@ -662,6 +834,128 @@ fun SellerControlPage(
             },
             dismissButton = {
                 TextButton(onClick = { pendingPostTarget = null }) { Text("إلغاء") }
+            }
+        )
+    }
+
+    // Long-press action sheet for transaction rows
+    longPressedRow?.let { row ->
+        val txn = customer.transactions.getOrNull(row.txnIndex)
+        if (txn != null) {
+            val allSelectable = shownRows.filter { !it.pending && it.txnIndex >= 0 }.map { it.txnIndex }.toSet()
+            LongPressSheetDialog(
+                title = "${row.type} — ${money(abs(row.amount))}",
+                items = listOf(
+                    LpSheetItem("✏️", "تعديل") {
+                        editTargetRow = row
+                    },
+                    LpSheetItem("🗑️", "مسح", danger = true) {
+                        deleteConfirmIndices = setOf(row.txnIndex)
+                    },
+                    LpSheetItem("☑️", "تحديد") {
+                        selectedIndices = selectedIndices + row.txnIndex
+                    },
+                    LpSheetItem("▣", "تحديد الكل") {
+                        selectedIndices = allSelectable
+                    },
+                    LpSheetItem("🖨️", "طباعة سند معاملة") {
+                        val html = PrintHtmlTemplates.buildTxnVoucherHtml(
+                            store = store,
+                            accountName = "${customer.name} ($titleLabel)",
+                            typeLabel = row.type,
+                            amountText = money(abs(row.amount)),
+                            noteText = row.note.ifBlank { txn.ref },
+                            dateText = formatDmyDash(row.date),
+                            balanceAfterText = money(row.balance),
+                            isForYou = when {
+                                row.debit > row.credit -> true
+                                row.credit > row.debit -> false
+                                else -> null
+                            },
+                            balanceAfterValue = row.balance
+                        )
+                        AndroidActions.printHtml(context, "سند معاملة — ${customer.name}", html, store.settings)
+                    }
+                ),
+                onDismiss = { longPressedRow = null }
+            )
+        }
+    }
+
+    // Edit transaction dialog
+    editTargetRow?.let { row ->
+        val txn = customer.transactions.getOrNull(row.txnIndex)
+        if (txn != null) {
+            var dateStr by remember(row.txnIndex) { mutableStateOf(txn.date) }
+            var noteStr by remember(row.txnIndex) { mutableStateOf(txn.note) }
+            AlertDialog(
+                onDismissRequest = { editTargetRow = null },
+                title = { Text("تعديل المعاملة", fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        VoucherDatePickerField(
+                            label = "التاريخ",
+                            dateIso = dateStr,
+                            onDateSelected = { dateStr = it },
+                            useCreamStyle = false,
+                            testTag = "ctl_edit_txn_date"
+                        )
+                        OutlinedTextField(
+                            value = noteStr,
+                            onValueChange = { noteStr = it.toEnglishDigits() },
+                            label = { Text("البيان / ملاحظة") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("ctl_edit_txn_note")
+                        )
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        colors = ButtonDefaults.buttonColors(containerColor = CtlNavyBar),
+                        onClick = {
+                            val err = StoreRepository.editAccountTxn("customer", customer.id, row.txnIndex, dateStr, noteStr)
+                            if (err != null) {
+                                StoreRepository.showToast(err)
+                            } else {
+                                editTargetRow = null
+                                refreshTick++
+                                StoreRepository.showToast("تم تعديل المعاملة")
+                            }
+                        },
+                        modifier = Modifier.testTag("ctl_edit_txn_save_btn")
+                    ) { Text("حفظ التعديل") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editTargetRow = null }) { Text("إلغاء") }
+                }
+            )
+        }
+    }
+
+    // Delete confirmation dialog
+    deleteConfirmIndices?.let { indices ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmIndices = null },
+            title = { Text("تأكيد المسح", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(if (indices.size == 1) "هل تريد مسح هذه المعاملة؟" else "هل تريد مسح ${indices.size} معاملات؟")
+            },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(containerColor = BranchRed),
+                    onClick = {
+                        StoreRepository.deleteAccountTxns("customer", customer.id, indices)
+                        selectedIndices = emptySet()
+                        deleteConfirmIndices = null
+                        refreshTick++
+                        StoreRepository.showToast(if (indices.size == 1) "تم مسح المعاملة" else "تم مسح ${indices.size} معاملات")
+                    },
+                    modifier = Modifier.testTag("ctl_delete_txn_confirm_btn")
+                ) { Text("مسح") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteConfirmIndices = null }) { Text("إلغاء") }
             }
         )
     }

@@ -376,9 +376,12 @@ internal fun DailySellersSetupGuide(
                                                 IconButton(
                                                     onClick = {
                                                         StoreRepository.update { st ->
+                                                            st.dailySellerAccounts.find { it.id == acc.id }?.let {
+                                                                com.example.data.TrashManager.recordDailyAccount(st, it)
+                                                            }
                                                             st.dailySellerAccounts.removeAll { it.id == acc.id }
                                                         }
-                                                        StoreRepository.showToast("تم حذف الحساب")
+                                                        StoreRepository.showToast("تم نقل الحساب إلى سلة المحذوفات")
                                                     },
                                                     modifier = Modifier.testTag("daily_setup_delete_${acc.id}")
                                                 ) {

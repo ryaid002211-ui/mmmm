@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.accounts.AccountManager
 import android.app.Activity
 import android.app.TimePickerDialog
 import android.content.Context
@@ -63,7 +64,7 @@ private val DriveSoftBlueBorder = Color(0xFFC3DAEF)
 private val DriveSoftGreenBg = Color(0xFFEAF7EE)
 
 private enum class PendingDriveAction {
-    CONNECT, SCAN, UPLOAD_DATA, UPLOAD_IMAGES, RESTORE_LATEST, OPEN_LIST, CLEANUP_OLD
+    CONNECT, SCAN, UPLOAD_DATA, UPLOAD_IMAGES, RESTORE_LATEST, RESTORE_FILE, OPEN_LIST, CLEANUP_OLD
 }
 
 @Composable
@@ -78,29 +79,55 @@ fun GoogleDriveBackupScreen(
     val store by StoreRepository.store.collectAsState()
     val s = store.settings
 
-    // Editable local drafts saved on "حفظ الإعدادات"
-    var folderName by remember(s.gdriveFolderName) { mutableStateOf(s.gdriveFolderName.ifBlank { "RYD1" }) }
-    var backupPrefix by remember(s.gdriveBackupPrefix) { mutableStateOf(s.gdriveBackupPrefix.ifBlank { "SmartAdmin" }) }
-    var backupOnExit by remember(s.gdriveBackupOnExit) { mutableStateOf(s.gdriveBackupOnExit) }
-    var repeatExitPrompt by remember(s.gdriveRepeatExitPrompt) { mutableStateOf(s.gdriveRepeatExitPrompt) }
-    var dataEnabled by remember(s.gdriveDataEnabled) { mutableStateOf(s.gdriveDataEnabled) }
-    var dataSchedule by remember(s.gdriveSchedule) { mutableStateOf(s.gdriveSchedule.ifBlank { "6h" }) }
-    var dataHour by remember(s.gdriveDataTimeHour) { mutableIntStateOf(s.gdriveDataTimeHour) }
-    var dataMinute by remember(s.gdriveDataTimeMinute) { mutableIntStateOf(s.gdriveDataTimeMinute) }
-    var imagesEnabled by remember(s.gdriveImagesEnabled) { mutableStateOf(s.gdriveImagesEnabled) }
-    var imagesSchedule by remember(s.gdriveImagesSchedule) { mutableStateOf(s.gdriveImagesSchedule.ifBlank { "daily" }) }
-    var imagesHour by remember(s.gdriveImagesTimeHour) { mutableIntStateOf(s.gdriveImagesTimeHour) }
-    var imagesMinute by remember(s.gdriveImagesTimeMinute) { mutableIntStateOf(s.gdriveImagesTimeMinute) }
-    var wifiOnly by remember(s.gdriveWifiOnly) { mutableStateOf(s.gdriveWifiOnly) }
-    var chargingOnly by remember(s.gdriveImagesChargingOnly) { mutableStateOf(s.gdriveImagesChargingOnly) }
+    // Auto-saved directly to StoreRepository on every change
+    val folderName = GoogleDriveManager.DEFAULT_FOLDER_NAME
+    var backupPrefix by remember { mutableStateOf(s.gdriveBackupPrefix.ifBlank { GoogleDriveManager.DEFAULT_BACKUP_PREFIX }) }
+    val backupOnExit = s.gdriveBackupOnExit
+    val repeatExitPrompt = s.gdriveRepeatExitPrompt
+    val dataEnabled = s.gdriveDataEnabled
+    val dataSchedule = s.gdriveSchedule.ifBlank { "6h" }
+    val dataHour = s.gdriveDataTimeHour
+    val dataMinute = s.gdriveDataTimeMinute
+    val imagesEnabled = s.gdriveImagesEnabled
+    val imagesSchedule = s.gdriveImagesSchedule.ifBlank { "daily" }
+    val imagesHour = s.gdriveImagesTimeHour
+    val imagesMinute = s.gdriveImagesTimeMinute
+    val wifiOnly = s.gdriveWifiOnly
+    val chargingOnly = s.gdriveImagesChargingOnly
+
+    fun applyDriveSetting(reschedule: Boolean = false, block: (com.example.data.StoreSettings) -> Unit) {
+        StoreRepository.update { st ->
+            block(st.settings)
+            st.settings.gdriveRyhMigrationDone = true
+            st.settings.gdriveNextScheduledAt = if (st.settings.gdriveDataEnabled && st.settings.gdriveConnected) {
+                GoogleDriveScheduler.nextScheduledLabel(
+                    st.settings.gdriveSchedule.ifBlank { "6h" },
+                    st.settings.gdriveDataTimeHour,
+                    st.settings.gdriveDataTimeMinute
+                )
+            } else ""
+            st.settings.gdriveImagesNextScheduledAt = if (st.settings.gdriveImagesEnabled && st.settings.gdriveConnected) {
+                GoogleDriveScheduler.nextScheduledLabel(
+                    st.settings.gdriveImagesSchedule.ifBlank { "daily" },
+                    st.settings.gdriveImagesTimeHour,
+                    st.settings.gdriveImagesTimeMinute
+                )
+            } else ""
+        }
+        if (reschedule) {
+            GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
+        }
+    }
 
     // Runtime Drive state
     var busyMessage by remember { mutableStateOf<String?>(null) }
     var remoteFiles by remember { mutableStateOf<List<DriveBackupFile>>(emptyList()) }
     var showBackupListDialog by remember { mutableStateOf(false) }
     var confirmRestoreFile by remember { mutableStateOf<DriveBackupFile?>(null) }
+    var pendingRestoreFile by remember { mutableStateOf<DriveBackupFile?>(null) }
     var confirmCleanupDialog by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<PendingDriveAction?>(null) }
+    var pendingTargetEmail by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
 
     val ignoringBattery = remember {
@@ -113,8 +140,8 @@ fun GoogleDriveBackupScreen(
     val executeWithToken: (PendingDriveAction, String) -> Unit = { action, token ->
         scope.launch {
             lastError = null
-            val activeFolder = folderName.trim().ifBlank { "RYD1" }
-            val activePrefix = backupPrefix.trim().ifBlank { "SmartAdmin" }
+            val activeFolder = folderName.trim().ifBlank { GoogleDriveManager.DEFAULT_FOLDER_NAME }
+            val activePrefix = backupPrefix.trim().ifBlank { GoogleDriveManager.DEFAULT_BACKUP_PREFIX }
             val devLabel = safeDeviceLabel(context, s.deviceId)
             when (action) {
                 PendingDriveAction.CONNECT -> {
@@ -125,10 +152,12 @@ fun GoogleDriveBackupScreen(
                             it.settings.gdriveEmail = email
                             it.settings.gdriveFolderName = activeFolder
                             it.settings.gdriveBackupPrefix = activePrefix
+                            it.settings.gdriveRyhMigrationDone = true
                         }
                         GoogleDriveManager.listBackups(token, activeFolder).onSuccess { files ->
                             remoteFiles = files
                         }
+                        GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
                         StoreRepository.showToast("تم ربط حساب Google Drive بنجاح")
                     }.onFailure {
                         lastError = it.message
@@ -150,7 +179,7 @@ fun GoogleDriveBackupScreen(
                 }
                 PendingDriveAction.UPLOAD_DATA -> {
                     busyMessage = "جاري رفع نسخة البيانات إلى Google Drive..."
-                    GoogleDriveManager.uploadDataBackup(token, activeFolder, activePrefix, devLabel)
+                    GoogleDriveManager.uploadDataBackup(context, token, activeFolder, activePrefix, devLabel)
                         .onSuccess { uploaded ->
                             StoreRepository.update {
                                 it.settings.gdriveNextScheduledAt = GoogleDriveScheduler.nextScheduledLabel(
@@ -167,7 +196,7 @@ fun GoogleDriveBackupScreen(
                 }
                 PendingDriveAction.UPLOAD_IMAGES -> {
                     busyMessage = "جاري رفع نسخة الصور والشعارات..."
-                    GoogleDriveManager.uploadImagesBackup(token, activeFolder, activePrefix, devLabel)
+                    GoogleDriveManager.uploadImagesBackup(context, token, activeFolder, activePrefix, devLabel)
                         .onSuccess { uploaded ->
                             StoreRepository.update {
                                 it.settings.gdriveImagesNextScheduledAt = GoogleDriveScheduler.nextScheduledLabel(
@@ -195,6 +224,23 @@ fun GoogleDriveBackupScreen(
                     }.onFailure {
                         lastError = it.message
                         StoreRepository.showToast(it.message ?: "تعذر الاتصال بـ Google Drive")
+                    }
+                    busyMessage = null
+                }
+                PendingDriveAction.RESTORE_FILE -> {
+                    val target = pendingRestoreFile
+                    pendingRestoreFile = null
+                    if (target == null) {
+                        StoreRepository.showToast("اختر نسخة صالحة للاستعادة.")
+                    } else {
+                        busyMessage = "جاري تنزيل واستعادة ${target.name}..."
+                        GoogleDriveManager.restoreFromDriveFile(token, target)
+                            .onSuccess {
+                                StoreRepository.showToast("تمت استعادة النسخة من Google Drive بنجاح")
+                            }.onFailure {
+                                lastError = it.message
+                                StoreRepository.showToast(it.message ?: "تعذر الاستعادة")
+                            }
                     }
                     busyMessage = null
                 }
@@ -241,22 +287,31 @@ fun GoogleDriveBackupScreen(
                     StoreRepository.showToast(it.message ?: "فشل التحقق من حساب Google")
                 }
         } else {
+            pendingRestoreFile = null
             StoreRepository.showToast("تم إلغاء عملية الربط.")
         }
     }
 
-    fun runAuthorized(action: PendingDriveAction, forceFreshConsent: Boolean = false) {
+    fun runAuthorized(
+        action: PendingDriveAction,
+        forceFreshConsent: Boolean = false,
+        targetEmail: String? = null
+    ) {
         scope.launch {
-            if (!forceFreshConsent) {
+            if (forceFreshConsent) {
+                GoogleDriveManager.clearCachedToken(context)
+            } else {
                 GoogleDriveManager.currentAccessToken()?.let { existing ->
                     executeWithToken(action, existing)
                     return@launch
                 }
             }
+            val effectiveEmail = targetEmail ?: pendingTargetEmail ?: s.gdriveEmail.takeIf { it.isNotBlank() }
             busyMessage = "جاري التواصل مع Google..."
-            when (val auth = GoogleDriveManager.requestAuthorization(context)) {
+            when (val auth = GoogleDriveManager.requestAuthorization(context, effectiveEmail)) {
                 is DriveAuthOutcome.Authorized -> {
                     busyMessage = null
+                    pendingTargetEmail = null
                     executeWithToken(action, auth.accessToken)
                 }
                 is DriveAuthOutcome.NeedsConsent -> {
@@ -266,10 +321,37 @@ fun GoogleDriveBackupScreen(
                 }
                 is DriveAuthOutcome.Error -> {
                     busyMessage = null
+                    pendingTargetEmail = null
+                    pendingRestoreFile = null
                     lastError = auth.message
                     StoreRepository.showToast(auth.message)
                 }
             }
+        }
+    }
+
+    val accountPickerLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val chosenEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
+            if (!chosenEmail.isNullOrBlank()) {
+                pendingTargetEmail = chosenEmail
+                runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true, targetEmail = chosenEmail)
+            } else {
+                runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true)
+            }
+        } else {
+            StoreRepository.showToast("تم إلغاء اختيار الحساب.")
+        }
+    }
+
+    fun launchAccountChooser() {
+        runCatching {
+            val intent = GoogleDriveManager.createChooseAccountIntent(s.gdriveEmail.takeIf { it.isNotBlank() })
+            accountPickerLauncher.launch(intent)
+        }.onFailure {
+            runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true)
         }
     }
 
@@ -382,20 +464,35 @@ fun GoogleDriveBackupScreen(
                         color = DriveSoftGreenBg,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Icon(Icons.Rounded.MailOutline, contentDescription = null, tint = DrivePrimaryBlue, modifier = Modifier.size(18.dp))
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = GreenSuccess, modifier = Modifier.size(18.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = GreenSuccess, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "تم الربط بحساب Google Drive",
+                                    color = Color(0xFF1B5E20),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                             Text(
-                                text = "حساب Google: متصل (${s.gdriveEmail})",
+                                text = s.gdriveEmail,
                                 color = Color(0xFF1B5E20),
                                 fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "يدعم الربط المتزامن على أكثر من هاتف عبر مجلد $folderName",
+                                color = Color(0xFF2E7D32),
+                                fontSize = 11.sp
                             )
                         }
                     }
@@ -480,10 +577,7 @@ fun GoogleDriveBackupScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Button(
-                            onClick = {
-                                GoogleDriveManager.clearSession()
-                                runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true)
-                            },
+                            onClick = { launchAccountChooser() },
                             enabled = busyMessage == null,
                             modifier = Modifier
                                 .weight(1f)
@@ -499,14 +593,17 @@ fun GoogleDriveBackupScreen(
 
                         OutlinedButton(
                             onClick = {
-                                GoogleDriveManager.clearSession()
-                                remoteFiles = emptyList()
-                                StoreRepository.update {
-                                    it.settings.gdriveConnected = false
-                                    it.settings.gdriveEmail = ""
+                                scope.launch {
+                                    GoogleDriveManager.clearCachedToken(context)
+                                    remoteFiles = emptyList()
+                                    pendingTargetEmail = null
+                                    StoreRepository.update {
+                                        it.settings.gdriveConnected = false
+                                        it.settings.gdriveEmail = ""
+                                    }
+                                    GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
+                                    StoreRepository.showToast("تم تسجيل الخروج من Google Drive")
                                 }
-                                GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
-                                StoreRepository.showToast("تم تسجيل الخروج من Google Drive")
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -523,13 +620,13 @@ fun GoogleDriveBackupScreen(
                     }
                 } else {
                     Text(
-                        text = "اربط حساب Google Drive لرفع نسخك الاحتياطية تلقائياً ومزامنتها واستعادتها بين أجهزتك.",
+                        text = "اربط حساب Google Drive لرفع نسخك الاحتياطية تلقائياً إلى مجلد $folderName ومزامنتها واستعادتها بين أجهزتك.",
                         fontSize = 12.5.sp,
                         lineHeight = 19.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = { runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true) },
+                        onClick = { launchAccountChooser() },
                         enabled = busyMessage == null,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -547,21 +644,34 @@ fun GoogleDriveBackupScreen(
 
             // ===== Card 2: Exit Backup & Naming =====
             DriveSectionCard(title = "النسخ عند الخروج والنسخ اليومي") {
-                DriveSwitchRow("النسخ الاحتياطي عند الخروج", backupOnExit) { backupOnExit = it }
-                DriveSwitchRow("تكرار تنبيه النسخ عند كل إغلاق", repeatExitPrompt) { repeatExitPrompt = it }
-                OutlinedTextField(
-                    value = folderName,
-                    onValueChange = { folderName = it.toEnglishDigits() },
-                    label = { Text("مجلد النسخ على Google Drive") },
-                    placeholder = { Text("مثال: RYD1") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth().testTag("gdrive_folder_input")
-                )
+                DriveSwitchRow("النسخ الاحتياطي عند الخروج (التنبيه ورفع $folderName)", backupOnExit) { v ->
+                    applyDriveSetting { it.gdriveBackupOnExit = v }
+                }
+                DriveSwitchRow("تكرار تنبيه النسخ عند كل إغلاق", repeatExitPrompt) { v ->
+                    applyDriveSetting { it.gdriveRepeatExitPrompt = v }
+                }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color(0xFFEDF4FC),
+                    border = BorderStroke(1.dp, Color(0xFFC3DAEF)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("مجلد النسخ الاحتياطي التلقائي (ثابت ولا يمكن تعديله)", fontSize = 11.sp, color = Color(0xFF0A4E91), fontWeight = FontWeight.SemiBold)
+                        Text("RYH", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0A4E91))
+                    }
+                }
                 OutlinedTextField(
                     value = backupPrefix,
-                    onValueChange = { backupPrefix = it.toEnglishDigits() },
+                    onValueChange = { v ->
+                        val cleaned = v.toEnglishDigits()
+                        backupPrefix = cleaned
+                        if (cleaned.trim().isNotBlank()) {
+                            applyDriveSetting { it.gdriveBackupPrefix = cleaned.trim() }
+                        }
+                    },
                     label = { Text("بداية اسم النسخة الاحتياطية") },
-                    placeholder = { Text("مثال: SmartAdmin") },
+                    placeholder = { Text("مثال: RYH") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth().testTag("gdrive_prefix_input")
                 )
@@ -620,7 +730,7 @@ fun GoogleDriveBackupScreen(
                 trailing = {
                     Switch(
                         checked = dataEnabled,
-                        onCheckedChange = { dataEnabled = it },
+                        onCheckedChange = { v -> applyDriveSetting(reschedule = true) { it.gdriveDataEnabled = v } },
                         colors = SwitchDefaults.colors(checkedTrackColor = DriveAmber)
                     )
                 }
@@ -648,13 +758,22 @@ fun GoogleDriveBackupScreen(
                 }
 
                 Text("تكرار النسخ الاحتياطي للبيانات", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                listOf("6h" to "كل 6 ساعات", "12h" to "كل 12 ساعة", "daily" to "يومي", "weekly" to "أسبوعي").forEach { (key, label) ->
-                    DriveRadioRow(label, dataSchedule == key) { dataSchedule = key }
-                }
+                DriveSegmentedOptions(
+                    options = listOf("6h" to "كل 6 ساعات", "12h" to "كل 12 ساعة", "daily" to "يومي", "weekly" to "أسبوعي"),
+                    selected = dataSchedule,
+                    onSelect = { v -> applyDriveSetting(reschedule = true) { it.gdriveSchedule = v } }
+                )
 
                 DriveTimePickerBox(
                     label = "وقت نسخ قاعدة البيانات: ${GoogleDriveScheduler.formatTimeArabic(dataHour, dataMinute)}",
-                    onClick = { openTimePicker(dataHour, dataMinute) { h, m -> dataHour = h; dataMinute = m } }
+                    onClick = {
+                        openTimePicker(dataHour, dataMinute) { h, m ->
+                            applyDriveSetting(reschedule = true) {
+                                it.gdriveDataTimeHour = h
+                                it.gdriveDataTimeMinute = m
+                            }
+                        }
+                    }
                 )
 
                 Button(
@@ -664,10 +783,12 @@ fun GoogleDriveBackupScreen(
                         .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("gdrive_backup_data_now_button"),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = DrivePrimaryBlue)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = DriveDarkRed)
                 ) {
-                    Text("نسخ البيانات الآن", fontWeight = FontWeight.ExtraBold)
+                    Icon(Icons.Rounded.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("نسخ احتياطي الآن (مجلد $folderName)", fontWeight = FontWeight.ExtraBold)
                 }
             }
 
@@ -677,7 +798,7 @@ fun GoogleDriveBackupScreen(
                 trailing = {
                     Switch(
                         checked = imagesEnabled,
-                        onCheckedChange = { imagesEnabled = it },
+                        onCheckedChange = { v -> applyDriveSetting(reschedule = true) { it.gdriveImagesEnabled = v } },
                         colors = SwitchDefaults.colors(checkedTrackColor = DriveAmber)
                     )
                 }
@@ -699,25 +820,38 @@ fun GoogleDriveBackupScreen(
                     }
                 }
                 Text("تكرار النسخ الاحتياطي للصور", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                listOf("daily" to "يومي", "weekly" to "أسبوعي", "monthly" to "شهري").forEach { (key, label) ->
-                    DriveRadioRow(label, imagesSchedule == key) { imagesSchedule = key }
-                }
+                DriveSegmentedOptions(
+                    options = listOf("daily" to "يومي", "weekly" to "أسبوعي", "monthly" to "شهري"),
+                    selected = imagesSchedule,
+                    onSelect = { v -> applyDriveSetting(reschedule = true) { it.gdriveImagesSchedule = v } }
+                )
                 DriveTimePickerBox(
                     label = "وقت نسخ الشعار والتوقيع والختم: ${GoogleDriveScheduler.formatTimeArabic(imagesHour, imagesMinute)}",
-                    onClick = { openTimePicker(imagesHour, imagesMinute) { h, m -> imagesHour = h; imagesMinute = m } }
+                    onClick = {
+                        openTimePicker(imagesHour, imagesMinute) { h, m ->
+                            applyDriveSetting(reschedule = true) {
+                                it.gdriveImagesTimeHour = h
+                                it.gdriveImagesTimeMinute = m
+                            }
+                        }
+                    }
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { wifiOnly = !wifiOnly },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                        applyDriveSetting(reschedule = true) { it.gdriveWifiOnly = !wifiOnly }
+                    },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = wifiOnly, onCheckedChange = { wifiOnly = it })
+                    Checkbox(checked = wifiOnly, onCheckedChange = { v -> applyDriveSetting(reschedule = true) { it.gdriveWifiOnly = v } })
                     Text("WiFi فقط", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable { chargingOnly = !chargingOnly },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable {
+                        applyDriveSetting(reschedule = true) { it.gdriveImagesChargingOnly = !chargingOnly }
+                    },
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = chargingOnly, onCheckedChange = { chargingOnly = it })
+                    Checkbox(checked = chargingOnly, onCheckedChange = { v -> applyDriveSetting(reschedule = true) { it.gdriveImagesChargingOnly = v } })
                     Text("أثناء الشحن فقط", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Button(
@@ -758,6 +892,40 @@ fun GoogleDriveBackupScreen(
                 }
             }
 
+            // ===== Card 7: Backup History =====
+            if (store.backupHistory.isNotEmpty()) {
+                DriveSectionCard(title = "سجل النسخ الاحتياطي (${store.backupHistory.size})") {
+                    store.backupHistory.take(15).forEach { entry ->
+                        val sizeKb = (entry.sizeBytes / 1024L).coerceAtLeast(1L)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = Color(0xFFFFFBE6),
+                            border = BorderStroke(1.dp, Color(0xFFEBD994)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = entry.label.ifBlank { "نسخة احتياطية" },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.5.sp,
+                                    color = Color(0xFF3E3100),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "$sizeKb KB • ${entry.date}",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF6D5A18)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Local backup quick fallback
             DriveSectionCard(title = "💾 نسخة احتياطية محلية على الهاتف") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -772,45 +940,12 @@ fun GoogleDriveBackupScreen(
                 }
             }
 
-            // Save Settings Button (Amber matching screenshot)
-            Button(
-                onClick = {
-                    val cleanFolder = folderName.trim().ifBlank { "RYD1" }
-                    val cleanPrefix = backupPrefix.trim().ifBlank { "SmartAdmin" }
-                    StoreRepository.update { st ->
-                        st.settings.gdriveFolderName = cleanFolder
-                        st.settings.gdriveBackupPrefix = cleanPrefix
-                        st.settings.gdriveBackupOnExit = backupOnExit
-                        st.settings.gdriveRepeatExitPrompt = repeatExitPrompt
-                        st.settings.gdriveDataEnabled = dataEnabled
-                        st.settings.gdriveSchedule = dataSchedule
-                        st.settings.gdriveDataTimeHour = dataHour
-                        st.settings.gdriveDataTimeMinute = dataMinute
-                        st.settings.gdriveImagesEnabled = imagesEnabled
-                        st.settings.gdriveImagesSchedule = imagesSchedule
-                        st.settings.gdriveImagesTimeHour = imagesHour
-                        st.settings.gdriveImagesTimeMinute = imagesMinute
-                        st.settings.gdriveWifiOnly = wifiOnly
-                        st.settings.gdriveImagesChargingOnly = chargingOnly
-                        st.settings.gdriveNextScheduledAt = if (dataEnabled && st.settings.gdriveConnected) {
-                            GoogleDriveScheduler.nextScheduledLabel(dataSchedule, dataHour, dataMinute)
-                        } else ""
-                        st.settings.gdriveImagesNextScheduledAt = if (imagesEnabled && st.settings.gdriveConnected) {
-                            GoogleDriveScheduler.nextScheduledLabel(imagesSchedule, imagesHour, imagesMinute)
-                        } else ""
-                    }
-                    GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
-                    StoreRepository.showToast("تم حفظ إعدادات النسخ الاحتياطي وتحديث الجدولة")
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 50.dp)
-                    .testTag("gdrive_save_settings_button"),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DriveAmber)
-            ) {
-                Text("حفظ الإعدادات", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, color = Color.White)
-            }
+            Text(
+                text = "يُطبَّق أي تغيير في إعدادات النسخ الاحتياطي والجدولة فوراً ويُحفظ تلقائياً.",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)
+            )
 
             // Tips box
             Surface(
@@ -894,22 +1029,8 @@ fun GoogleDriveBackupScreen(
                 Button(
                     onClick = {
                         confirmRestoreFile = null
-                        val token = GoogleDriveManager.currentAccessToken()
-                        if (token.isNullOrBlank()) {
-                            runAuthorized(PendingDriveAction.RESTORE_LATEST)
-                        } else {
-                            scope.launch {
-                                busyMessage = "جاري تنزيل واستعادة ${file.name}..."
-                                GoogleDriveManager.restoreFromDriveFile(token, file)
-                                    .onSuccess {
-                                        StoreRepository.showToast("تمت استعادة النسخة من Google Drive بنجاح")
-                                    }.onFailure {
-                                        lastError = it.message
-                                        StoreRepository.showToast(it.message ?: "تعذر الاستعادة")
-                                    }
-                                busyMessage = null
-                            }
-                        }
+                        pendingRestoreFile = file
+                        runAuthorized(PendingDriveAction.RESTORE_FILE)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DrivePrimaryBlue)
                 ) { Text("استعادة الآن") }
@@ -991,17 +1112,44 @@ private fun DriveSwitchRow(label: String, checked: Boolean, onChange: (Boolean) 
 }
 
 @Composable
-private fun DriveRadioRow(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DriveSegmentedOptions(
+    options: List<Pair<String, String>>,
+    selected: String,
+    onSelect: (String) -> Unit
+) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onClick),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = onClick,
-            colors = RadioButtonDefaults.colors(selectedColor = DriveAmber)
-        )
-        Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+        options.forEach { (key, label) ->
+            val isSelected = key == selected
+            Surface(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .clickable { onSelect(key) },
+                shape = RoundedCornerShape(10.dp),
+                color = if (isSelected) DriveSoftBlueBg else Color(0xFFF6F8FB),
+                border = BorderStroke(
+                    width = if (isSelected) 1.5.dp else 1.dp,
+                    color = if (isSelected) DrivePrimaryBlue else Color(0xFFDDE4EE)
+                )
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                        color = if (isSelected) DrivePrimaryBlue else Color(0xFF455A64),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
     }
 }
 
