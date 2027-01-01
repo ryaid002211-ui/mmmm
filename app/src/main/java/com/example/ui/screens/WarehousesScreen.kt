@@ -891,50 +891,17 @@ fun ItemsScreen(onBack: () -> Unit) {
     }
 
     lpGroup?.let { g ->
-        AlertDialog(
-            onDismissRequest = { lpGroup = null },
-            title = { Text("خيارات نوع الشروة") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(g.name, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    Button(
-                        onClick = {
-                            lpGroup = null
-                            editGroup = g
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("group_opt_edit")
-                    ) {
-                        Icon(Icons.Default.Edit, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("تعديل النوع")
-                    }
-                    Button(
-                        onClick = {
-                            lpGroup = null
-                            deleteGroup = g
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = RedDanger),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("group_opt_delete")
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("إزالة النوع")
-                    }
+        LongPressSheetDialog(
+            title = "خيارات نوع الشروة: ${g.name}",
+            items = listOf(
+                LpSheetItem("✏️", "تعديل النوع") {
+                    editGroup = g
+                },
+                LpSheetItem("🗑️", "إزالة النوع", danger = true) {
+                    deleteGroup = g
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(
-                    onClick = { lpGroup = null },
-                    modifier = Modifier.testTag("group_opt_cancel")
-                ) { Text("إلغاء") }
-            }
+            ),
+            onDismiss = { lpGroup = null }
         )
     }
 

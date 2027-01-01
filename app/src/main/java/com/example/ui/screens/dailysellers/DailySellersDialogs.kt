@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.*
+import com.example.ui.LongPressSheetDialog
+import com.example.ui.LpSheetItem
 import com.example.ui.screens.EnglishDatePickerDialog
 import com.example.ui.suggestMonthWeekName
 import com.example.ui.theme.GreenSuccess
@@ -394,38 +396,21 @@ internal fun TypeActionsDialog(
     onDelete: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    var err by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("🏷️ ${typeObj.name}", fontWeight = FontWeight.ExtraBold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                err?.let { Text(it, color = RedDanger, fontSize = 12.sp, fontWeight = FontWeight.Bold) }
-                Text(
-                    if (usedCount > 0)
-                        "هذا النوع مستخدم في $usedCount معاملة، لذا لا يمكن حذفه ولكن يمكنك تعديل اسمه."
-                    else "يمكنك تعديل اسم هذا النوع أو مسحه.",
-                    fontSize = 13.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+    LongPressSheetDialog(
+        title = "خيارات النوع: ${typeObj.name}",
+        items = listOf(
+            LpSheetItem("✏️", "تعديل اسم النوع") {
+                onEdit()
+            },
+            LpSheetItem("🗑️", "مسح النوع", danger = true) {
+                if (usedCount > 0) {
+                    StoreRepository.showToast("لا يمكن حذف النوع \"${typeObj.name}\" لأنه مستخدم في $usedCount معاملة.")
+                } else {
+                    onDelete()
+                }
             }
-        },
-        confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = { onDismiss(); onEdit() }) { Text("تعديل") }
-                Button(
-                    onClick = {
-                        if (usedCount > 0) {
-                            err = "لا يمكن حذف النوع \"${typeObj.name}\" لأنه مستخدم في $usedCount معاملة."
-                        } else {
-                            onDelete()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = RedDanger)
-                ) { Text("مسح") }
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء") } }
+        ),
+        onDismiss = onDismiss
     )
 }
 

@@ -11,11 +11,14 @@ import androidx.core.app.NotificationCompat
 import com.example.data.BackupEntry
 import com.example.data.StoreRepository
 import com.example.data.nowLabel
+import com.example.licensing.findActivity
 import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.AccountPicker
+import com.google.android.gms.common.api.ApiException
 import com.google.android.gms.common.api.Scope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -47,6 +50,7 @@ data class DriveBackupFile(
 sealed class DriveAuthOutcome {
     data class Authorized(val accessToken: String) : DriveAuthOutcome()
     data class NeedsConsent(val pendingIntent: PendingIntent) : DriveAuthOutcome()
+    data class NeedsLegacyConsent(val intent: Intent) : DriveAuthOutcome()
     data class Error(val message: String) : DriveAuthOutcome()
 }
 
@@ -77,14 +81,21 @@ object GoogleDriveManager {
             .build()
     }
 
-    private fun buildAuthRequest(accountEmail: String? = null): AuthorizationRequest =
+    private fun buildAuthRequest(
+        accountEmail: String? = null,
+        includeProfileScopes: Boolean = false
+    ): AuthorizationRequest =
         AuthorizationRequest.builder()
             .setRequestedScopes(
-                listOf(
-                    Scope(SCOPE_DRIVE_FILE),
-                    Scope(SCOPE_USER_EMAIL),
-                    Scope(SCOPE_USER_PROFILE)
-                )
+                if (includeProfileScopes) {
+                    listOf(
+                        Scope(SCOPE_DRIVE_FILE),
+                        Scope(SCOPE_USER_EMAIL),
+                        Scope(SCOPE_USER_PROFILE)
+                    )
+                } else {
+                    listOf(Scope(SCOPE_DRIVE_FILE))
+                }
             )
             .apply {
                 val clean = accountEmail?.trim().orEmpty()
@@ -133,21 +144,27 @@ object GoogleDriveManager {
      * Requests a Google OAuth2 access token via Play Services AuthorizationClient.
      * Returns NeedsConsent when the user must approve scopes or choose an account.
      */
+    private suspend fun authorizeInternal(
+        context: Context,
+        request: AuthorizationRequest
+    ): AuthorizationResult = suspendCancellableCoroutine { cont ->
+        Identity.getAuthorizationClient(context)
+            .authorize(request)
+            .addOnSuccessListener { authResult ->
+                if (cont.isActive) cont.resume(authResult)
+            }
+            .addOnFailureListener { e ->
+                if (cont.isActive) cont.resumeWithException(e)
+            }
+    }
+
     suspend fun requestAuthorization(
         context: Context,
         accountEmail: String? = null
     ): DriveAuthOutcome {
+        val host = context.findActivity() ?: context
         return try {
-            val result = suspendCancellableCoroutine<AuthorizationResult> { cont ->
-                Identity.getAuthorizationClient(context)
-                    .authorize(buildAuthRequest(accountEmail))
-                    .addOnSuccessListener { authResult ->
-                        if (cont.isActive) cont.resume(authResult)
-                    }
-                    .addOnFailureListener { e ->
-                        if (cont.isActive) cont.resumeWithException(e)
-                    }
-            }
+            val result = authorizeInternal(host, buildAuthRequest(accountEmail, includeProfileScopes = false))
             if (result.hasResolution()) {
                 val pendingIntent = result.pendingIntent
                 if (pendingIntent != null) {
@@ -161,10 +178,40 @@ object GoogleDriveManager {
                     setAccessToken(token)
                     DriveAuthOutcome.Authorized(token)
                 } else {
-                    DriveAuthOutcome.Error("لم يتم استلام صلاحية الوصول من Google.")
+                    DriveAuthOutcome.Error("لم يتم استلام صلاحية الوصول من Google (accessToken فارغ).")
                 }
             }
         } catch (e: Exception) {
+            android.util.Log.e("GoogleDriveManager", "AuthorizationClient.authorize failed", e)
+            DriveAuthOutcome.Error(friendlyAuthError(e))
+        }
+    }
+
+    /**
+     * Fallback OAuth2 flow via GoogleAuthUtil using an explicitly chosen Google Account.
+     */
+    suspend fun requestLegacyToken(
+        context: Context,
+        accountEmail: String
+    ): DriveAuthOutcome = withContext(Dispatchers.IO) {
+        try {
+            val account = Account(accountEmail.trim(), GOOGLE_ACCOUNT_TYPE)
+            val token = GoogleAuthUtil.getToken(context, account, "oauth2:$SCOPE_DRIVE_FILE")
+            if (!token.isNullOrBlank()) {
+                setAccessToken(token)
+                DriveAuthOutcome.Authorized(token)
+            } else {
+                DriveAuthOutcome.Error("لم يتم استلام رمز الوصول عبر الطريقة البديلة.")
+            }
+        } catch (recoverable: UserRecoverableAuthException) {
+            val intent = recoverable.intent
+            if (intent != null) {
+                DriveAuthOutcome.NeedsLegacyConsent(intent)
+            } else {
+                DriveAuthOutcome.Error("تعذر فتح نافذة منح الصلاحية لحساب Google.")
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("GoogleDriveManager", "GoogleAuthUtil.getToken failed", e)
             DriveAuthOutcome.Error(friendlyAuthError(e))
         }
     }
@@ -175,50 +222,112 @@ object GoogleDriveManager {
     suspend fun requestSilentToken(context: Context, accountEmail: String? = null): String? {
         cachedAccessToken?.takeIf { it.isNotBlank() }?.let { return it }
         return try {
-            val result = suspendCancellableCoroutine<AuthorizationResult> { cont ->
-                Identity.getAuthorizationClient(context)
-                    .authorize(buildAuthRequest(accountEmail))
-                    .addOnSuccessListener { authResult ->
-                        if (cont.isActive) cont.resume(authResult)
-                    }
-                    .addOnFailureListener { e ->
-                        if (cont.isActive) cont.resumeWithException(e)
-                    }
-            }
+            val result = authorizeInternal(context, buildAuthRequest(accountEmail, includeProfileScopes = false))
             if (!result.hasResolution()) {
                 result.accessToken?.takeIf { it.isNotBlank() }?.also { setAccessToken(it) }
-            } else null
+            } else {
+                val clean = accountEmail?.trim().orEmpty()
+                if (clean.isNotBlank()) {
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            GoogleAuthUtil.getToken(
+                                context,
+                                Account(clean, GOOGLE_ACCOUNT_TYPE),
+                                "oauth2:$SCOPE_DRIVE_FILE"
+                            ).takeIf { it.isNotBlank() }?.also { setAccessToken(it) }
+                        }.getOrNull()
+                    }
+                } else null
+            }
         } catch (_: Exception) {
             null
         }
     }
 
     /**
-     * Extracts the OAuth2 access token from the ActivityResult returned by AuthorizationClient.
+     * Extracts the full authorization outcome from the ActivityResult returned by AuthorizationClient.
      */
-    fun extractTokenFromResult(context: Context, data: Intent?): Result<String> {
-        return runCatching {
-            val authResult = Identity.getAuthorizationClient(context)
-                .getAuthorizationResultFromIntent(data)
-            val token = authResult.accessToken
-            if (token.isNullOrBlank()) {
-                error("تم إلغاء الربط أو لم يتم منح الصلاحية.")
+    fun extractOutcomeFromResult(context: Context, data: Intent?): DriveAuthOutcome {
+        val host = context.findActivity() ?: context
+        return try {
+            if (data == null) {
+                return DriveAuthOutcome.Error("لم تُرجع خدمة Google أي بيانات بعد الموافقة. جرّب الطريقة البديلة لاختيار الحساب.")
             }
-            setAccessToken(token)
-            token
+            val authResult = Identity.getAuthorizationClient(host)
+                .getAuthorizationResultFromIntent(data)
+            if (authResult.hasResolution() && authResult.pendingIntent != null) {
+                return DriveAuthOutcome.NeedsConsent(authResult.pendingIntent!!)
+            }
+            val token = authResult.accessToken
+            if (!token.isNullOrBlank()) {
+                setAccessToken(token)
+                DriveAuthOutcome.Authorized(token)
+            } else {
+                val granted = authResult.grantedScopes.joinToString(", ")
+                DriveAuthOutcome.Error(
+                    if (granted.isNotBlank()) {
+                        "لم يتم منح صلاحية Google Drive (الصلاحيات الممنوحة: $granted). أعد الربط وفعّل خيار Google Drive."
+                    } else {
+                        "تم إلغاء الربط أو لم يتم منح الصلاحية. تأكد من تفعيل حسابك كمختبر (Test User) ومطابقة SHA-1 للحزمة com.riyadh50.smartadmin."
+                    }
+                )
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("GoogleDriveManager", "getAuthorizationResultFromIntent failed", e)
+            DriveAuthOutcome.Error(friendlyAuthError(e))
         }
     }
 
+    /**
+     * Extracts diagnostic details when AuthorizationClient finishes with RESULT_CANCELED.
+     */
+    fun inspectCancelledResult(context: Context, data: Intent?, resultCode: Int): String {
+        val host = context.findActivity() ?: context
+        if (data != null) {
+            val apiError = try {
+                Identity.getAuthorizationClient(host).getAuthorizationResultFromIntent(data)
+                null
+            } catch (e: Exception) {
+                android.util.Log.e("GoogleDriveManager", "Cancelled intent diagnostic (code=$resultCode)", e)
+                e
+            }
+            if (apiError != null) {
+                return friendlyAuthError(apiError)
+            }
+        }
+        return "تم إلغاء عملية الربط (رمز النتيجة: $resultCode). إذا لم تضغط إلغاء بنفسك، فتأكد من مطابقة بصمة SHA-1 لنسخة التطبيق المثبتة وإضافة بريدك في شاشة الموافقة (Test Users) وتفعيل Google Drive API، أو اضغط \"الطريقة البديلة\" بالأسفل."
+    }
+
     private fun friendlyAuthError(e: Exception): String {
+        val code = (e as? ApiException)?.statusCode
         val msg = e.message.orEmpty()
         return when {
-            msg.contains("10:", ignoreCase = true) || msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
-                "يرجى التأكد من تسجيل حزمة التطبيق (com.riyadh50.smartadmin) وبصمة SHA-1 وتفعيل Google Drive API في Google Cloud Console."
-            msg.contains("network", ignoreCase = true) ->
+            code == 10 || msg.contains("10:", ignoreCase = true) || msg.contains("DEVELOPER_ERROR", ignoreCase = true) ->
+                "خطأ إعداد المطور (10): تأكد من تسجيل حزمة com.riyadh50.smartadmin وبصمة SHA-1 للنسخة المثبتة وتفعيل Google Drive API."
+            code == 7 || msg.contains("network", ignoreCase = true) ->
                 "تعذر الاتصال بالشبكة، تحقق من الإنترنت."
-            msg.contains("12501", ignoreCase = true) || msg.contains("cancel", ignoreCase = true) ->
-                "تم إلغاء عملية ربط الحساب."
-            else -> "تعذر ربط حساب Google: ${msg.ifBlank { "خطأ غير معروف" }}"
+            code == 12501 || msg.contains("12501", ignoreCase = true) || msg.contains("cancel", ignoreCase = true) ->
+                "تم إلغاء عملية الربط (12501). قد يكون السبب عدم تطابق بصمة SHA-1 أو عدم إضافة الحساب ضمن Test Users في Google Cloud."
+            code == 12500 ->
+                "فشل تسجيل الدخول عبر خدمات Google Play (12500). تأكد من تحديث خدمات Google Play ووجود حساب Google فعال."
+            code == 12502 ->
+                "عملية ربط الحساب قيد التنفيذ، انتظر لحظة ثم حاول مجدداً."
+            else -> "تعذر ربط حساب Google${if (code != null) " ($code)" else ""}: ${msg.ifBlank { "خطأ غير معروف" }}"
+        }
+    }
+
+    private fun extractDriveError(code: Int, body: String, defaultMsg: String): String {
+        val apiMsg = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("")
+        val lower = apiMsg.lowercase()
+        return when {
+            lower.contains("has not been used") || lower.contains("is disabled") ->
+                "خدمة Google Drive API غير مفعلة في مشروع السحابة ($code). يرجى تفعيلها من Google Cloud Console."
+            lower.contains("insufficient") && lower.contains("permission") ->
+                "صلاحية الوصول إلى Google Drive غير كافية. أعد ربط الحساب ووافق على صلاحية Drive."
+            apiMsg.isNotBlank() -> "$defaultMsg ($code): $apiMsg"
+            else -> "$defaultMsg ($code)."
         }
     }
 
@@ -250,25 +359,59 @@ object GoogleDriveManager {
         return null
     }
 
-    suspend fun fetchUserEmail(token: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun fetchUserEmail(token: String, fallbackEmail: String? = null): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
+            // 1. Prefer Drive v3 about endpoint (works with drive.file scope alone)
+            val aboutReq = Request.Builder()
+                .url("$DRIVE_API/about?fields=user(emailAddress)")
+                .header("Authorization", "Bearer $token")
+                .get()
+                .build()
+            var lastFailure: String? = null
+            runCatching {
+                httpClient.newCall(aboutReq).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.code == 401) {
+                        clearSession()
+                        error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
+                    }
+                    if (resp.isSuccessful) {
+                        val email = JSONObject(body).optJSONObject("user")?.optString("emailAddress").orEmpty()
+                        if (email.isNotBlank()) return@runCatching email
+                    } else {
+                        lastFailure = extractDriveError(resp.code, body, "تعذر الاتصال بـ Google Drive")
+                    }
+                }
+            }.onFailure { lastFailure = it.message }
+
+            // 2. Fallback to OAuth2 userinfo endpoint
             val req = Request.Builder()
                 .url(USERINFO_API)
                 .header("Authorization", "Bearer $token")
                 .get()
                 .build()
-            httpClient.newCall(req).execute().use { resp ->
-                val body = resp.body?.string().orEmpty()
-                if (resp.code == 401) {
-                    clearSession()
-                    error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
+            runCatching {
+                httpClient.newCall(req).execute().use { resp ->
+                    val body = resp.body?.string().orEmpty()
+                    if (resp.code == 401) {
+                        clearSession()
+                        error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
+                    }
+                    if (resp.isSuccessful) {
+                        val email = JSONObject(body).optString("email")
+                        if (email.isNotBlank()) return@runCatching email
+                    } else if (lastFailure == null) {
+                        lastFailure = extractDriveError(resp.code, body, "تعذر قراءة بيانات الحساب")
+                    }
                 }
-                if (!resp.isSuccessful) {
-                    error("تعذر قراءة بيانات الحساب (${resp.code}).")
-                }
-                JSONObject(body).optString("email").ifBlank {
-                    error("لم يتم العثور على بريد إلكتروني للحساب.")
-                }
+            }
+
+            // 3. Fallback to email returned by AccountPicker
+            val fallback = fallbackEmail?.trim().orEmpty()
+            if (fallback.isNotBlank()) {
+                fallback
+            } else {
+                error(lastFailure ?: "لم يتم العثور على بريد إلكتروني للحساب.")
             }
         }
     }
@@ -293,11 +436,8 @@ object GoogleDriveManager {
                     clearSession()
                     error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
                 }
-                if (resp.code == 403) {
-                    error("صلاحية Google Drive غير مفعلة لهذا الحساب أو المشروع (403).")
-                }
                 if (!resp.isSuccessful) {
-                    error("تعذر البحث عن مجلد النسخ (${resp.code}).")
+                    error(extractDriveError(resp.code, body, "تعذر البحث عن مجلد النسخ"))
                 }
                 val files = JSONObject(body).optJSONArray("files")
                 if (files != null && files.length() > 0) {
@@ -335,7 +475,8 @@ object GoogleDriveManager {
     ): Result<DriveBackupFile> = withContext(Dispatchers.IO) {
         GoogleDriveNotificationHelper.showUploadProgress(context, "النسخ الاحتياطي RYH", "جاري رفع النسخة الاحتياطية إلى مجلد RYH في Google Drive...")
         runCatching {
-            val folderId = findOrCreateFolder(token, DEFAULT_FOLDER_NAME).getOrThrow()
+            val targetFolder = folderName.trim().ifBlank { DEFAULT_FOLDER_NAME }
+            val folderId = findOrCreateFolder(token, targetFolder).getOrThrow()
             val safePrefix = sanitizeFileComponent(prefix, DEFAULT_BACKUP_PREFIX)
             val fileName = "$safePrefix-Backup_${timestampForFilename()}.back"
             val payload = StoreRepository.exportJson()
@@ -383,7 +524,8 @@ object GoogleDriveManager {
                 put("signatureBase64", d.signatureBase64)
                 put("stampBase64", d.stampBase64)
             }
-            val folderId = findOrCreateFolder(token, DEFAULT_FOLDER_NAME).getOrThrow()
+            val targetFolder = folderName.trim().ifBlank { DEFAULT_FOLDER_NAME }
+            val folderId = findOrCreateFolder(token, targetFolder).getOrThrow()
             val safePrefix = sanitizeFileComponent(prefix, DEFAULT_BACKUP_PREFIX)
             val fileName = "$safePrefix-Images_${timestampForFilename()}.imgback"
             val uploaded = uploadMultipartFile(
@@ -413,44 +555,48 @@ object GoogleDriveNotificationHelper {
 
     fun showUploadProgress(context: Context?, title: String, message: String) {
         val ctx = context ?: return
-        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "النسخ الاحتياطي السحابي (RYH)",
-                NotificationManager.IMPORTANCE_DEFAULT
-            )
-            manager.createNotificationChannel(channel)
+        runCatching {
+            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "النسخ الاحتياطي السحابي (RYH)",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                )
+                manager.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_upload)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setProgress(0, 0, true)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .build()
+            manager.notify(NOTIF_ID, notification)
         }
-        val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setProgress(0, 0, true)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .build()
-        manager.notify(NOTIF_ID, notification)
     }
 
     fun showUploadComplete(context: Context?, title: String, message: String) {
         val ctx = context ?: return
-        val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "النسخ الاحتياطي السحابي (RYH)",
-                NotificationManager.IMPORTANCE_DEFAULT
-            )
-            manager.createNotificationChannel(channel)
+        runCatching {
+            val manager = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "النسخ الاحتياطي السحابي (RYH)",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                )
+                manager.createNotificationChannel(channel)
+            }
+            val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+                .setContentTitle(title)
+                .setContentText(message)
+                .setAutoCancel(true)
+                .build()
+            manager.notify(NOTIF_ID, notification)
         }
-        val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
-            .setContentTitle(title)
-            .setContentText(message)
-            .setAutoCancel(true)
-            .build()
-        manager.notify(NOTIF_ID, notification)
     }
 }
 
@@ -522,11 +668,8 @@ object GoogleDriveNotificationHelper {
                     clearSession()
                     error("انتهت صلاحية الجلسة، أعد ربط حساب Google.")
                 }
-                if (resp.code == 403) {
-                    error("صلاحية الوصول لمجلد Google Drive غير متاحة (403).")
-                }
                 if (!resp.isSuccessful) {
-                    error("تعذر قراءة قائمة النسخ من Google Drive (${resp.code}).")
+                    error(extractDriveError(resp.code, body, "تعذر قراءة قائمة النسخ من Google Drive"))
                 }
                 val arr = JSONObject(body).optJSONArray("files")
                 val out = mutableListOf<DriveBackupFile>()

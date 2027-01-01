@@ -569,55 +569,135 @@ fun LpBoxDialog(
     buttons: List<LpBoxButton>,
     content: @Composable ColumnScope.() -> Unit = {}
 ) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface,
-            shadowElevation = 10.dp
-        ) {
-            Column(
-                modifier = Modifier.padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = title,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurface
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.28f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
                 )
-                content()
-                buttons.forEach { btn ->
-                    val bg = when (btn.style) {
-                        "green" -> com.example.ui.theme.LpBoxGreen
-                        "secondary" -> MaterialTheme.colorScheme.primaryContainer
-                        "danger" -> com.example.ui.theme.LpBoxRed
-                        else -> MaterialTheme.colorScheme.primary
-                    }
-                    val fg = if (btn.style == "secondary") MaterialTheme.colorScheme.onPrimaryContainer else Color.White
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clickable(onClick = btn.onClick),
-                        shape = RoundedCornerShape(12.dp),
-                        color = bg
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp, horizontal = 14.dp)) {
-                            Text(btn.text, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = fg)
-                        }
-                    }
-                }
-                Surface(
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                color = MaterialTheme.colorScheme.primary,
+                shadowElevation = 10.dp
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(onClick = onDismiss),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                        .background(com.example.ui.theme.themeHeaderBrush())
+                        .statusBarsPadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp, horizontal = 14.dp)) {
-                        Text("رجوع", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = title,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontSize = 15.sp,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 6.dp)
+                        )
+                        Surface(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onDismiss),
+                            shape = RoundedCornerShape(10.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.30f))
+                        ) {
+                            Box(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "✕ إغلاق",
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    fontSize = 12.5.sp
+                                )
+                            }
+                        }
+                    }
+
+                    content()
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        buttons.forEach { btn ->
+                            val bg = when (btn.style) {
+                                "green" -> com.example.ui.theme.LpBoxGreen
+                                "secondary" -> Color.White.copy(alpha = 0.16f)
+                                "danger" -> com.example.ui.theme.LpSheetDangerBg
+                                else -> Color.White.copy(alpha = 0.22f)
+                            }
+                            val fg = when (btn.style) {
+                                "secondary" -> Color.White
+                                "danger" -> com.example.ui.theme.LpSheetDangerText
+                                else -> Color.White
+                            }
+                            val border = if (btn.style == "danger") {
+                                BorderStroke(1.dp, com.example.ui.theme.LpSheetDangerText.copy(alpha = 0.45f))
+                            } else {
+                                BorderStroke(1.dp, Color.White.copy(alpha = 0.32f))
+                            }
+                            Surface(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onDismiss()
+                                        btn.onClick()
+                                    },
+                                shape = RoundedCornerShape(12.dp),
+                                color = bg,
+                                border = border
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 14.dp)
+                                ) {
+                                    Text(
+                                        text = btn.text,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        color = fg
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

@@ -1351,6 +1351,8 @@ object YafaceJsonCodec {
                 put("messageTiming", a.messageTiming)
                 put("verifiedAt", a.verifiedAt)
                 if (a.partnerRole.isNotBlank()) put("partnerRole", a.partnerRole)
+                if (a.sourceCustomerId != 0L) put("sourceCustomerId", a.sourceCustomerId)
+                if (a.sourceControlKind.isNotBlank()) put("sourceControlKind", a.sourceControlKind)
                 put("transactions", JSONArray().apply {
                     a.transactions.forEach { t ->
                         put(JSONObject().apply {
@@ -1512,7 +1514,9 @@ object YafaceJsonCodec {
                         transfers = transfers,
                         dayInvoices = dayInvoices,
                         postedBranch = postedBranch,
-                        partnerRole = a.optString("partnerRole", "")
+                        partnerRole = a.optString("partnerRole", ""),
+                        sourceCustomerId = a.optLong("sourceCustomerId", 0L),
+                        sourceControlKind = a.optString("sourceControlKind", "")
                     )
                 )
             }

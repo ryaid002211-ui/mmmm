@@ -1,0 +1,1869 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>معاينة القائمة الجانبية والإعدادات وفروعها — الإداري الشامل للقات</title>
+  <style>
+    :root {
+      --primary: #07549b;
+      --primary-dark: #053b6e;
+      --primary-soft: #dceafa;
+      --bg: #eef3f8;
+      --drawer-bg: #f8f4ea;
+      --surface: #ffffff;
+      --surface-alt: #f1f5f9;
+      --ink: #172033;
+      --muted: #64748b;
+      --border: #d5dde7;
+      --green: #16845b;
+      --green-soft: #e6f6ef;
+      --red: #b91c1c;
+      --red-soft: #fef2f2;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --radius: 16px;
+      --shadow: 0 8px 24px rgba(10, 22, 48, 0.08);
+      --font: "Readex Pro", "Cairo", "Tajawal", system-ui, Tahoma, Arial, sans-serif;
+    }
+
+    body.dark-preview {
+      --bg: #0f172a;
+      --drawer-bg: #1e293b;
+      --surface: #1e293b;
+      --surface-alt: #0f172a;
+      --ink: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #334155;
+      --primary-soft: rgba(56, 189, 248, 0.16);
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: var(--font);
+      background: #e9eff6;
+      color: #172033;
+      min-height: 100vh;
+    }
+
+    /* Top workspace navigation */
+    .studio-bar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: linear-gradient(135deg, #07549b, #0b3a6e);
+      color: #fff;
+      padding: 12px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      box-shadow: 0 4px 18px rgba(7, 41, 82, 0.25);
+    }
+    .studio-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .studio-logo {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 1px solid rgba(255, 255, 255, 0.35);
+      display: grid;
+      place-items: center;
+      font-size: 20px;
+    }
+    .studio-brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 800;
+    }
+    .studio-brand p {
+      margin: 2px 0 0;
+      font-size: 11px;
+      opacity: 0.85;
+    }
+    .view-tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .view-tab {
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(255, 255, 255, 0.12);
+      color: #fff;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: 0.16s ease;
+    }
+    .view-tab:hover { background: rgba(255, 255, 255, 0.24); }
+    .view-tab.active {
+      background: #fff;
+      color: #07549b;
+      border-color: #fff;
+    }
+
+    /* Main Layout */
+    .workspace {
+      max-width: 1420px;
+      margin: 0 auto;
+      padding: 18px;
+      display: grid;
+      grid-template-columns: 320px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .workspace.map-mode {
+      grid-template-columns: 1fr;
+    }
+
+    /* Right Index Tree Panel */
+    .tree-panel {
+      background: #fff;
+      border: 1px solid #d5dde7;
+      border-radius: 18px;
+      overflow: hidden;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.06);
+      position: sticky;
+      top: 78px;
+      max-height: calc(100vh - 96px);
+      display: flex;
+      flex-direction: column;
+    }
+    .tree-head {
+      padding: 12px 14px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    .tree-head h2 {
+      margin: 0 0 8px;
+      font-size: 14px;
+      color: #07549b;
+    }
+    .tree-search {
+      width: 100%;
+      border: 1px solid #cbd5e1;
+      border-radius: 10px;
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 12px;
+      background: #fff;
+    }
+    .tree-body {
+      padding: 10px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .tree-group-title {
+      font-size: 11px;
+      font-weight: 800;
+      color: #64748b;
+      padding: 6px 8px 2px;
+    }
+    .tree-node {
+      width: 100%;
+      text-align: right;
+      border: 1px solid transparent;
+      background: transparent;
+      border-radius: 11px;
+      padding: 8px 10px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e293b;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      transition: 0.14s ease;
+    }
+    .tree-node:hover { background: #f1f5f9; }
+    .tree-node.active {
+      background: #e6f0fc;
+      color: #07549b;
+      border-color: #b7d3f5;
+    }
+    .tree-node.nested {
+      padding-right: 26px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #334155;
+    }
+    .tree-node-main {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .tree-node-label {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .tree-badge {
+      font-size: 10px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: #f1f5f9;
+      color: #475569;
+      flex-shrink: 0;
+    }
+    .tree-badge.soon { background: #fff7ed; color: #c2410c; }
+    .tree-badge.branch { background: #e6f0fc; color: #07549b; }
+
+    /* Stage with Phone Frame(s) */
+    .stage {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 20px;
+      align-items: flex-start;
+    }
+
+    .phone-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: 392px;
+      max-width: 100%;
+    }
+    .phone-caption {
+      font-size: 12px;
+      font-weight: 800;
+      color: #334155;
+      background: #fff;
+      border: 1px solid #d5dde7;
+      padding: 5px 14px;
+      border-radius: 999px;
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+    }
+    .phone-frame {
+      width: 100%;
+      height: 760px;
+      border-radius: 34px;
+      background: #111827;
+      padding: 10px;
+      box-shadow: 0 22px 55px rgba(15, 23, 42, 0.25);
+      display: flex;
+    }
+    .phone-screen {
+      flex: 1;
+      border-radius: 25px;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .status-bar {
+      height: 24px;
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+      color: #fff;
+      font-size: 10px;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .app-topbar {
+      background: linear-gradient(135deg, var(--primary), var(--primary-dark));
+      color: #fff;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-shrink: 0;
+      box-shadow: 0 3px 10px rgba(0, 0, 0, 0.14);
+    }
+    .icon-btn {
+      width: 38px;
+      height: 38px;
+      border: 0;
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.16);
+      color: #fff;
+      font-size: 17px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .icon-btn:hover { background: rgba(255, 255, 255, 0.26); }
+    .topbar-titles {
+      flex: 1;
+      min-width: 0;
+    }
+    .topbar-titles h3 {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .topbar-titles small {
+      display: block;
+      font-size: 10.5px;
+      opacity: 0.82;
+    }
+
+    /* Drawer Overlay Preview */
+    .drawer-host {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+      display: flex;
+    }
+    .drawer-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(10, 15, 30, 0.42);
+      z-index: 1;
+    }
+    .drawer-panel {
+      position: relative;
+      z-index: 2;
+      width: 88%;
+      height: 100%;
+      background: var(--drawer-bg);
+      border-left: 1.2px solid var(--border);
+      box-shadow: -8px 0 28px rgba(0, 0, 0, 0.2);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .drawer-panel.quick-side {
+      margin-right: auto;
+      border-left: 0;
+      border-right: 1.2px solid var(--border);
+      width: 82%;
+    }
+    .drawer-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0 18px;
+    }
+    .drawer-header-wrap { padding: 12px 12px 6px; }
+    .drawer-brand-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px 14px;
+      text-align: center;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.05);
+    }
+    .drawer-logo-box {
+      width: 68px;
+      height: 68px;
+      border-radius: 16px;
+      margin: 0 auto 8px;
+      background: linear-gradient(135deg, var(--primary-soft), var(--surface));
+      border: 1.5px solid var(--border);
+      display: grid;
+      place-items: center;
+      font-size: 32px;
+    }
+    .drawer-app-name {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--ink);
+    }
+    .drawer-designer {
+      margin-top: 4px;
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--primary);
+      text-shadow: 0 1px 0 rgba(0, 0, 0, 0.12);
+    }
+    .sidebar-row {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      text-align: right;
+    }
+    .sidebar-row:hover { background: rgba(7, 84, 155, 0.07); }
+    .sidebar-row.sub {
+      padding-right: 32px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .sidebar-row-left {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      min-width: 0;
+    }
+    .sidebar-row-left span.ico { font-size: 17px; flex-shrink: 0; }
+    .sidebar-row-left span.lbl {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 4px 14px;
+      opacity: 0.7;
+    }
+    .cat-header {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--primary);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 800;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+    }
+    .cat-header:hover { background: rgba(7, 84, 155, 0.05); }
+    .pill-soon {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #c2410c;
+      background: #fff7ed;
+      border: 1px solid #fed7aa;
+      border-radius: 999px;
+      padding: 1px 7px;
+      flex-shrink: 0;
+    }
+
+    /* Settings Drawer List */
+    .settings-drawer-bg {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .settings-pill {
+      width: 100%;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      border-radius: 30px;
+      padding: 9px 12px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      cursor: pointer;
+      font: inherit;
+      color: var(--ink);
+      text-align: right;
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+      transition: 0.14s ease;
+    }
+    .settings-pill:hover, .settings-pill.active {
+      border-color: var(--primary);
+      background: var(--primary-soft);
+    }
+    .settings-pill-ico {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: var(--primary-soft);
+      display: grid;
+      place-items: center;
+      font-size: 18px;
+      flex-shrink: 0;
+    }
+    .settings-pill-txt {
+      flex: 1;
+      min-width: 0;
+    }
+    .settings-pill-txt strong {
+      display: block;
+      font-size: 13px;
+      font-weight: 800;
+    }
+    .settings-pill-txt small {
+      display: block;
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-top: 1px;
+    }
+    .chev { color: var(--muted); font-size: 16px; }
+
+    /* Sub-page Content Styling */
+    .subpage-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      box-shadow: var(--shadow);
+    }
+    .card-title {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--primary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .note {
+      background: var(--surface-alt);
+      color: var(--muted);
+      border-radius: 10px;
+      padding: 9px 10px;
+      font-size: 11px;
+      line-height: 1.65;
+    }
+    .field {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 7px 10px;
+      background: var(--surface);
+    }
+    .field label {
+      display: block;
+      font-size: 10px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--ink);
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      outline: none;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 3px 0;
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .switch {
+      width: 42px;
+      height: 24px;
+      border-radius: 999px;
+      background: #cbd5e1;
+      position: relative;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: 0.16s ease;
+    }
+    .switch.on { background: var(--primary); }
+    .switch::after {
+      content: "";
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: #fff;
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      transition: 0.16s ease;
+    }
+    .switch.on::after { left: 21px; }
+
+    .btn {
+      border: 0;
+      border-radius: 11px;
+      padding: 10px 12px;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 800;
+      cursor: pointer;
+      text-align: center;
+      width: 100%;
+      background: var(--primary);
+      color: #fff;
+    }
+    .btn.green { background: var(--green); }
+    .btn.red { background: var(--red); }
+    .btn.outline {
+      background: var(--surface);
+      color: var(--primary);
+      border: 1.2px solid var(--primary);
+    }
+    .btn-row {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-row .btn { flex: 1; }
+
+    .chip-scroll {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 4px;
+    }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 7px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .chip.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .swatch-grid-6 {
+      display: grid;
+      grid-template-columns: repeat(6, 1fr);
+      gap: 7px;
+    }
+    .swatch-dot {
+      aspect-ratio: 1;
+      border-radius: 50%;
+      border: 2px solid rgba(0, 0, 0, 0.12);
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-size: 13px;
+      font-weight: 900;
+    }
+    .swatch-dot.active { border: 3px solid var(--ink); }
+
+    .bg-grid-5 {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 5px;
+    }
+    .bg-tile {
+      border-radius: 10px;
+      border: 1.2px solid rgba(0, 0, 0, 0.16);
+      padding: 7px 3px;
+      font-size: 8.5px;
+      font-weight: 700;
+      text-align: center;
+      cursor: pointer;
+      line-height: 1.25;
+      min-height: 40px;
+      display: grid;
+      place-items: center;
+    }
+    .bg-tile.active {
+      border: 2.2px solid var(--primary);
+      box-shadow: 0 2px 8px rgba(7, 84, 155, 0.25);
+    }
+
+    .mini-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      padding: 5px 0;
+      border-bottom: 1px dashed var(--border);
+    }
+    .mini-row:last-child { border-bottom: 0; }
+
+    .item-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .circle-badge {
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      font-size: 13px;
+      flex-shrink: 0;
+    }
+    .stepper {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px;
+    }
+    .stepper button {
+      width: 32px;
+      height: 32px;
+      border: 0;
+      border-radius: 8px;
+      font-weight: 900;
+      cursor: pointer;
+      color: #fff;
+    }
+    .stepper button.minus { background: #f5a623; }
+    .stepper button.plus { background: var(--primary); }
+
+    .status-card {
+      border-radius: 14px;
+      padding: 14px;
+      background: var(--amber-soft);
+      border: 1.5px solid #f5c97b;
+      color: var(--amber);
+    }
+    .status-card strong { display: block; font-size: 14px; margin-bottom: 4px; }
+    .status-card small { font-size: 11px; line-height: 1.6; display: block; color: #78350f; }
+
+    /* Full Sitemap Grid */
+    .map-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+      width: 100%;
+    }
+    .map-card {
+      background: #fff;
+      border: 1px solid #d5dde7;
+      border-radius: 18px;
+      padding: 16px;
+      box-shadow: 0 8px 24px rgba(15, 23, 42, 0.05);
+    }
+    .map-card h3 {
+      margin: 0 0 12px;
+      font-size: 15px;
+      color: #07549b;
+      border-bottom: 2px solid #e6f0fc;
+      padding-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .map-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .map-item {
+      border: 1px solid #e2e8f0;
+      border-radius: 11px;
+      padding: 8px 10px;
+      background: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+      font: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #1e293b;
+      text-align: right;
+    }
+    .map-item:hover {
+      background: #e6f0fc;
+      border-color: #93c5fd;
+    }
+    .map-sub {
+      margin: 4px 0 6px;
+      padding-right: 16px;
+      border-right: 2px solid #cbd5e1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .map-sub button {
+      border: 1px solid #e2e8f0;
+      background: #fff;
+      border-radius: 8px;
+      padding: 6px 9px;
+      font: inherit;
+      font-size: 11.5px;
+      color: #334155;
+      text-align: right;
+      cursor: pointer;
+    }
+    .map-sub button:hover {
+      background: #eff6ff;
+      color: #07549b;
+    }
+
+    .hidden { display: none !important; }
+    @media (max-width: 960px) {
+      .workspace { grid-template-columns: 1fr; }
+      .tree-panel { position: static; max-height: 360px; }
+    }
+  </style>
+</head>
+<body>
+
+  <header class="studio-bar">
+    <div class="studio-brand">
+      <div class="studio-logo">🌿</div>
+      <div>
+        <h1>الإداري الشامل للقات — مخطط القائمة الجانبية والإعدادات وفروعها</h1>
+        <p>ملف HTML تفاعلي يوضح شكل القائمة الجانبية، القائمة السريعة، الإعدادات، وجميع صفحات الفروع</p>
+      </div>
+    </div>
+    <nav class="view-tabs">
+      <button class="view-tab active" data-mode="paired">عرض متكامل (قائمة + صفحة)</button>
+      <button class="view-tab" data-mode="sidebar">القائمة الجانبية فقط</button>
+      <button class="view-tab" data-mode="settings">قائمة الإعدادات فقط</button>
+      <button class="view-tab" data-mode="map">الخريطة الكاملة للفروع</button>
+    </nav>
+  </header>
+
+  <main class="workspace" id="workspace">
+    <!-- Interactive Tree Navigation -->
+    <aside class="tree-panel" id="treePanel">
+      <div class="tree-head">
+        <h2>فهرس الصفحات والفروع</h2>
+        <input class="tree-search" id="treeSearch" placeholder="ابحث عن صفحة أو إعداد أو فرع..." />
+      </div>
+      <div class="tree-body" id="treeBody"></div>
+    </aside>
+
+    <!-- Phone Preview Stage -->
+    <section class="stage" id="stage"></section>
+  </main>
+
+  <script>
+    const PRIMARY_SWATCHES = [
+      ["#07549B","أزرق ملكي"],["#102F83","كحلي عميق"],["#1D4ED8","أزرق زاهي"],
+      ["#0284C7","سماوي محيطي"],["#0891B2","فيروزي داكن"],["#0F766E","أزرق مخضر"],
+      ["#16845B","زمردي"],["#15803D","أخضر غابات"],["#4D7C0F","زيتوني ملكي"],
+      ["#A16207","ذهبي داكن"],["#D97706","كهرماني"],["#EA580C","برتقالي محروق"],
+      ["#C2410C","نحاسي"],["#7A3F17","بني قات"],["#5D4037","بني شوكولاتة"],
+      ["#9D2025","عنابي ملكي"],["#DC2626","أحمر قرمزي"],["#BE123C","أحمر توتي"],
+      ["#DB2777","وردي غامق"],["#9333EA","بنفسجي زاهي"],["#6B21A8","بنفسجي ملكي"],
+      ["#4338CA","نيلي"],["#334155","رمادي أردوازي"],["#18181B","أسود فحمي"]
+    ];
+
+    const BG_SWATCHES = [
+      ["","تلقائي"],["#FFFFFF","أبيض فاقع"],["#F8FAFC","أبيض ثلجي"],["#FFFDF7","عاجي نقي"],["#F8F4EA","كريمي دافئ"],
+      ["#F1F5F9","رمادي لؤلؤي"],["#E2E8F0","رمادي هادئ"],["#EFF6FF","أزرق سماوي"],["#ECFEFF","جليدي"],["#ECFDF5","نعناعي فاتح"],
+      ["#F0FDF4","أخضر مريمي"],["#F4F6EE","زيتوني ناعم"],["#FEFCE8","ليموني فاتح"],["#FEF9E7","ذهبي فاتح"],["#F5EFE6","بيج رملي"],
+      ["#FFF7ED","مشمشي ناعم"],["#FEF2F2","أحمر وردي"],["#FDF2F8","وردي فاتح"],["#F5F3FF","لافندر"],["#EEF2FF","نيلي فاتح"],
+      ["#1E293B","رمادي ليلي"],["#0F172A","كحلي ليلي"],["#0B1F1A","زيتي ليلي"],["#1F0D14","عنابي ليلي"],["#000000","أسود نقي"]
+    ];
+
+    const DESIGN_STYLES = [
+      ["material","Material Design","قياسي متوازن"],
+      ["luxury","Luxury UI","فاخر بحدود بارزة"],
+      ["bento","Bento Grid","بطاقات شبكية ناعمة"],
+      ["glass","Glassmorphism","ناعم مستدير"],
+      ["neumorphism","Neumorphism","بارز ناعم"],
+      ["minimal","Minimalist","بسيط ونظيف"],
+      ["classic","Classic Pro","كلاسيكي رسمي"],
+      ["corporate","Corporate","مؤسسي دقيق"],
+      ["flat","Flat Design","مسطح بدون ظلال"],
+      ["soft","Soft Pastel","ناعم ومريح"],
+      ["brutal","Neobrutalism","جريء بحدود واضحة"],
+      ["executive","Executive","تنفيذي عالي التباين"],
+      ["royal","Royal Heritage","ملكي كلاسيكي"],
+      ["nordic","Nordic Clean","إسكندنافي هادئ"],
+      ["futuristic","Futuristic","مستقبلي حاد وأنيق"]
+    ];
+
+    const FONT_OPTIONS = [
+      ["readex","ريدكس برو (Readex Pro)"],
+      ["cairo","القاهرة (Cairo)"],
+      ["tajawal","تجوال (Tajawal)"],
+      ["almarai","المراعي (Almarai)"],
+      ["ibm","IBM Plex Arabic"],
+      ["kufi","كوفي (Noto Kufi)"],
+      ["amiri","أميري (Amiri)"]
+    ];
+
+    const FONT_WEIGHTS = [["light","خفيف",300],["normal","عادي",400],["medium","متوسط",500],["bold","عريض",700],["extrabold","ثقيل",800]];
+
+    const TRASH_SECTIONS = [
+      ["👥","حسابات التفصيل للبياعين"],["🚚","حسابات الرعية"],["🧾","حسابات الإجارات جديد"],
+      ["💸","حسابات المخروجات والمصروفات"],["📈","حسابات الأرباح"],["🗂️","الحسابات الخصوصية"],
+      ["🏦","الصناديق والصرافين"],["📅","الأسابيع والأيام"],["🌿","الشروات وأنواع القات"],
+      ["🌾","الشراء من الرعية"],["🛒","موزع القات (المبيعات)"],["🧮","تقسيم الخرج"],
+      ["📋","تفصيل البياع اليومي"],["🪙","العملات"],["♻️","محذوفات أخرى"]
+    ];
+
+    const SIDEBAR_TOP = [
+      { key: "appearance", icon: "🌗", label: "اللغة ومظهر التطبيق" },
+      { key: "currencies", icon: "🪙", label: "العملات" },
+      { key: "trash", icon: "♻️", label: "سلة المحذوفات" },
+      { key: "settingsDrawer", icon: "⚙️", label: "الإعدادات", branch: true }
+    ];
+
+    const SIDEBAR_CATEGORIES = [
+      {
+        id: "backupCat", icon: "💾", label: "النسخ الاحتياطي",
+        items: [
+          { key: "backup", icon: "💾", label: "حفظ نسخة احتياطية على الهاتف" },
+          { key: "soon_tg", icon: "✈️", label: "حفظ نسخة احتياطية على التليجرام", soon: true },
+          { key: "backup", icon: "🔗", label: "مشاركة نسخة احتياطية" },
+          { key: "backup", icon: "📥", label: "إستعادة نسخة احتياطية" }
+        ]
+      },
+      {
+        id: "gdriveCat", icon: "☁️", label: "جوجل درايف",
+        items: [
+          { key: "gdriveBackup", icon: "☁️", label: "جوجل درايف" },
+          { key: "gdriveBackup", icon: "⚙️", label: "إعدادات جوجل درايف" },
+          { key: "gdriveBackup", icon: "☁️📥", label: "إستعادة نسخة احتياطية من جوجل درايف" }
+        ]
+      },
+      {
+        id: "aboutCat", icon: "ℹ️", label: "عن التطبيق",
+        items: [
+          { key: "soon_catalog", icon: "📖", label: "كتالوج النظام", soon: true },
+          { key: "tutorial", icon: "▶️", label: "شرح عن التطبيق على اليوتيوب" },
+          { key: "terms", icon: "📄", label: "شروط الخدمة" },
+          { key: "privacy", icon: "🔐", label: "سياسة الخصوصية" },
+          { key: "contact", icon: "📞", label: "تواصل معنا" },
+          { key: "soon_update", icon: "🔄", label: "تحديث التطبيق", soon: true },
+          { key: "share", icon: "↗️", label: "مشاركة التطبيق" },
+          { key: "about", icon: "ℹ️", label: "عن التطبيق" },
+          { key: "soon_rate", icon: "⭐", label: "قيم التطبيق", soon: true }
+        ]
+      }
+    ];
+
+    const QUICK_DRAWER = [
+      { key: "quick_coa", icon: "📑", label: "دليل الحسابات" },
+      { key: "quick_exp", icon: "💵", label: "فواتير المصروفات" },
+      { key: "quick_gen", icon: "📒", label: "الحسابات الخصوصية" },
+      { key: "soon_rep", icon: "📊", label: "تقارير الأرباح", soon: true }
+    ];
+
+    const SETTINGS_ITEMS = [
+      { key: "activation", icon: "🔑", label: "تفعيل التطبيق والترخيص", subtitle: "" },
+      { key: "profile", icon: "👤", label: "الملف الشخصي", subtitle: "" },
+      { key: "baseCurrency", icon: "💱", label: "عملة التطبيق", subtitle: "" },
+      { key: "messages", icon: "💬", label: "الرسائل والواتس", subtitle: "" },
+      { key: "printing", icon: "🖨️", label: "إعدادات الطباعة", subtitle: "يتفرع إلى: إعداد المستندات" },
+      { key: "privateAccounts", icon: "👥", label: "الحسابات الخصوصية", subtitle: "إعدادات الصفحة والإرسال والطباعة" },
+      { key: "accountFolders", icon: "📁", label: "فلترة الحسابات في أماكن", subtitle: "تفعيل أو إلغاء عرض الأماكن" },
+      { key: "qatTypes", icon: "🌿", label: "تفعيل أو إلغاء الشروات", subtitle: "إظهار أو إخفاء أنواع الشروات" },
+      { key: "appLock", icon: "🔒", label: "قفل التطبيق", subtitle: "رمز سري / بصمة الإصبع" },
+      { key: "gdriveBackup", icon: "☁️", label: "إعدادات النسخ الاحتياطي", subtitle: "جوجل درايف والمزامنة والاستعادة" },
+      { key: "permissions", icon: "🛡️", label: "الأذونات", subtitle: "إدارة صلاحيات التطبيق" },
+      { key: "ai", icon: "🔔", label: "الذكاء الاصطناعي والتنبيهات", subtitle: "" },
+      { key: "askAi", icon: "🤖", label: "اسأل الذكاء الاصطناعي", subtitle: "" },
+      { key: "support", icon: "🎧", label: "واتساب الدعم", subtitle: "" }
+    ];
+
+    const DOC_DESIGN_SECTIONS = [
+      "القوالب",
+      "الورق والإخراج",
+      "الرأس والشعار",
+      "الخطوط",
+      "عرض البيانات",
+      "الكلمات الدلالية والنصوص",
+      "التواقيع والختم والملاحظات",
+      "التذييل",
+      "الإطار والعلامة المائية"
+    ];
+
+    const FOLDER_CATEGORIES = [
+      ["customer", "البياعين", ["صنعاء", "ذمار", "عدن", "الرئيسي"]],
+      ["supplier", "الرعية", ["خولان", "أرحب", "همدان", "الرئيسي"]],
+      ["expenseOwner", "المصروفات", ["العمال", "المواد", "الرئيسي"]],
+      ["rentOwner", "الاجارات", ["البوابير", "الثلاجات", "الرئيسي"]],
+      ["profitPartner", "الأرباح", ["قسم البياع", "قسم المورد"]],
+      ["generalAccount", "الخصوصية", ["شخصية", "الرئيسي"]]
+    ];
+
+    const PAGE_TITLES = {
+      appearance: "اللغة ومظهر التطبيق",
+      currencies: "العملات",
+      trash: "سلة المحذوفات",
+      backup: "النسخ الاحتياطي والاستعادة",
+      gdriveBackup: "إعدادات النسخ الاحتياطي (جوجل درايف)",
+      tutorial: "شرح التطبيق على اليوتيوب",
+      terms: "شروط الخدمة",
+      privacy: "سياسة الخصوصية",
+      contact: "تواصل معنا",
+      share: "مشاركة التطبيق",
+      about: "عن التطبيق",
+      activation: "تفعيل التطبيق والترخيص",
+      profile: "البيانات الشخصية",
+      baseCurrency: "عملة التطبيق",
+      messages: "الرسائل والواتساب",
+      printing: "إعدادات الطباعة",
+      docDesigner: "إعداد المستندات (فرع من الطباعة)",
+      privateAccounts: "الحسابات الخصوصية",
+      accountFolders: "فلترة الحسابات في أماكن",
+      qatTypes: "تفعيل أو إلغاء الشروات",
+      appLock: "قفل التطبيق",
+      permissions: "الأذونات",
+      ai: "الذكاء الاصطناعي والتنبيهات",
+      askAi: "اسأل الذكاء الاصطناعي",
+      support: "واتساب الدعم",
+      settingsDrawer: "قائمة الإعدادات",
+      quick_coa: "دليل الحسابات",
+      quick_exp: "فواتير المصروفات",
+      quick_gen: "الحسابات الخصوصية"
+    };
+
+    const state = {
+      mode: "paired",
+      leftDrawer: "sidebar", // "sidebar" | "quick" | "settings"
+      expandedCats: { backupCat: true, gdriveCat: true, aboutCat: false },
+      activePage: "appearance",
+      primaryHex: "#07549B",
+      bgHex: "",
+      designStyle: "material",
+      fontKey: "readex",
+      fontWeight: "normal",
+      darkMode: false,
+      activeFolderCat: "customer",
+      trashTab: "الكل"
+    };
+
+    function applyThemeVars() {
+      document.documentElement.style.setProperty("--primary", state.primaryHex);
+      document.documentElement.style.setProperty("--primary-dark", shadeColor(state.primaryHex, -26));
+      document.body.classList.toggle("dark-preview", state.darkMode);
+      if (state.bgHex) {
+        document.documentElement.style.setProperty("--bg", state.bgHex);
+      } else {
+        document.documentElement.style.setProperty("--bg", state.darkMode ? "#0f172a" : "#eef3f8");
+      }
+    }
+
+    function shadeColor(hex, percent) {
+      const n = parseInt(hex.replace("#", ""), 16);
+      const amt = Math.round(2.55 * percent);
+      const r = Math.max(0, Math.min(255, (n >> 16) + amt));
+      const g = Math.max(0, Math.min(255, ((n >> 8) & 0x00ff) + amt));
+      const b = Math.max(0, Math.min(255, (n & 0x0000ff) + amt));
+      return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+    }
+
+    function esc(s) {
+      return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+    }
+
+    function openPage(key) {
+      if (key.startsWith("soon_")) {
+        alert("هذا العنصر معروض في القائمة بحالة «قريباً» في التطبيق الحالي.");
+        return;
+      }
+      if (key === "settingsDrawer") {
+        state.leftDrawer = "settings";
+        render();
+        return;
+      }
+      state.activePage = key;
+      if (SETTINGS_ITEMS.some(i => i.key === key) || key === "docDesigner") {
+        state.leftDrawer = "settings";
+      } else if (key.startsWith("quick_")) {
+        state.leftDrawer = "quick";
+      } else {
+        state.leftDrawer = "sidebar";
+      }
+      if (state.mode === "map" || state.mode === "sidebar" || state.mode === "settings") {
+        state.mode = "paired";
+        syncTabs();
+      }
+      render();
+    }
+
+    function syncTabs() {
+      document.querySelectorAll(".view-tab").forEach(btn => {
+        btn.classList.toggle("active", btn.dataset.mode === state.mode);
+      });
+    }
+
+    function renderTree() {
+      const q = document.getElementById("treeSearch").value.trim().toLowerCase();
+      const body = document.getElementById("treeBody");
+      const match = txt => !q || txt.toLowerCase().includes(q);
+      let html = "";
+
+      const addGroup = (title, nodes) => {
+        const filtered = nodes.filter(n => match(n.label));
+        if (!filtered.length) return;
+        html += `<div class="tree-group-title">${title}</div>`;
+        filtered.forEach(n => {
+          const active = state.activePage === n.key && !n.isCat;
+          html += `
+            <button class="tree-node ${n.nested ? "nested" : ""} ${active ? "active" : ""}" onclick="${n.onClick || `openPage('${n.key}')`}">
+              <span class="tree-node-main"><span>${n.icon}</span><span class="tree-node-label">${esc(n.label)}</span></span>
+              ${n.soon ? '<span class="tree-badge soon">قريباً</span>' : n.branch ? '<span class="tree-badge branch">فرع</span>' : ""}
+            </button>
+          `;
+        });
+      };
+
+      addGroup("أعلى القائمة الجانبية", SIDEBAR_TOP);
+      SIDEBAR_CATEGORIES.forEach(cat => {
+        addGroup(`${cat.icon} ${cat.label}`, cat.items.map(i => ({ ...i, nested: true })));
+      });
+      addGroup("القائمة السريعة (الجهة المقابلة)", QUICK_DRAWER);
+      addGroup("قائمة الإعدادات (14 قسم)", SETTINGS_ITEMS.map(i => ({
+        key: i.key, icon: i.icon, label: i.label, branch: i.key === "printing"
+      })));
+      addGroup("صفحات متفرعة داخل الإعدادات", [
+        { key: "docDesigner", icon: "📐", label: "إعداد المستندات (من الطباعة)", nested: true },
+        { key: "accountFolders", icon: "📍", label: "إدارة الأماكن (6 أقسام)", nested: true }
+      ]);
+
+      body.innerHTML = html || `<div class="note">لا توجد نتائج مطابقة.</div>`;
+    }
+
+    function renderSidebarPhone() {
+      const topRows = SIDEBAR_TOP.map(item => `
+        <button class="sidebar-row" onclick="openPage('${item.key}')">
+          <span class="sidebar-row-left"><span class="ico">${item.icon}</span><span class="lbl">${esc(item.label)}</span></span>
+          <span class="chev">‹</span>
+        </button>
+      `).join("");
+
+      const catBlocks = SIDEBAR_CATEGORIES.map(cat => {
+        const exp = !!state.expandedCats[cat.id];
+        return `
+          <div class="divider"></div>
+          <button class="cat-header" onclick="toggleCat('${cat.id}')">
+            <span class="sidebar-row-left"><span class="ico">${cat.icon}</span><span>${esc(cat.label)}</span></span>
+            <span>${exp ? "▲" : "▼"}</span>
+          </button>
+          ${exp ? cat.items.map(sub => `
+            <button class="sidebar-row sub" onclick="openPage('${sub.key}')">
+              <span class="sidebar-row-left"><span class="ico">${sub.icon}</span><span class="lbl">${esc(sub.label)}</span></span>
+              ${sub.soon ? '<span class="pill-soon">قريباً</span>' : '<span class="chev">‹</span>'}
+            </button>
+          `).join("") : ""}
+        `;
+      }).join("");
+
+      return `
+        <div class="phone-wrap">
+          <div class="phone-caption">القائمة الجانبية للتطبيق (Side Navigation Drawer)</div>
+          <div class="phone-frame">
+            <div class="phone-screen">
+              <div class="status-bar"><span>12:30</span><span>Wi-Fi • 95%</span></div>
+              <div class="app-topbar">
+                <button class="icon-btn" title="القائمة الجانبية" onclick="state.leftDrawer='sidebar';render()">☰</button>
+                <div class="topbar-titles">
+                  <h3>الإداري الشامل للقات</h3>
+                  <small>الصفحة الرئيسية</small>
+                </div>
+                <button class="icon-btn" title="الإعدادات" onclick="state.leftDrawer='settings';render()">⚙</button>
+                <button class="icon-btn" title="القائمة السريعة" onclick="state.leftDrawer='quick';render()">▤</button>
+              </div>
+              <div class="drawer-host">
+                <div class="drawer-backdrop"></div>
+                ${state.leftDrawer === "quick" ? `
+                  <div class="drawer-panel quick-side">
+                    <div class="drawer-scroll">
+                      <div style="padding:10px 16px;font-size:12px;font-weight:800;color:var(--primary)">القائمة السريعة (الجهة المقابلة)</div>
+                      ${QUICK_DRAWER.map((q, idx) => `
+                        <button class="sidebar-row" onclick="openPage('${q.key}')">
+                          <span class="sidebar-row-left"><span class="ico">${q.icon}</span><span class="lbl">${esc(q.label)}</span></span>
+                          ${q.soon ? '<span class="pill-soon">قريباً</span>' : '<span class="chev">‹</span>'}
+                        </button>
+                        ${idx < QUICK_DRAWER.length - 1 ? '<div class="divider"></div>' : ""}
+                      `).join("")}
+                    </div>
+                  </div>
+                ` : state.leftDrawer === "settings" ? `
+                  <div class="drawer-panel">
+                    <div style="padding:10px 14px 4px;display:flex;align-items:center;justify-content:space-between;background:var(--bg)">
+                      <strong style="font-size:13px;color:var(--primary)">⚙️ قائمة الإعدادات</strong>
+                      <button class="chip" onclick="state.leftDrawer='sidebar';render()">القائمة الجانبية</button>
+                    </div>
+                    <div class="settings-drawer-bg">
+                      ${SETTINGS_ITEMS.map(item => `
+                        <button class="settings-pill ${state.activePage === item.key ? "active" : ""}" onclick="openPage('${item.key}')">
+                          <span class="settings-pill-ico">${item.icon}</span>
+                          <span class="settings-pill-txt">
+                            <strong>${esc(item.label)}</strong>
+                            ${item.subtitle ? `<small>${esc(item.subtitle)}</small>` : ""}
+                          </span>
+                          <span class="chev">‹</span>
+                        </button>
+                      `).join("")}
+                    </div>
+                  </div>
+                ` : `
+                  <div class="drawer-panel">
+                    <div class="drawer-scroll">
+                      <div class="drawer-header-wrap">
+                        <div class="drawer-brand-card">
+                          <div class="drawer-logo-box">🌿</div>
+                          <div class="drawer-app-name">الإداري الشامل للقات</div>
+                          <div class="drawer-designer">تصميم رياض اليافعي</div>
+                        </div>
+                      </div>
+                      ${topRows}
+                      ${catBlocks}
+                    </div>
+                  </div>
+                `}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSettingsOnlyPhone() {
+      return `
+        <div class="phone-wrap">
+          <div class="phone-caption">قائمة الإعدادات (Settings Drawer — 14 قسماً)</div>
+          <div class="phone-frame">
+            <div class="phone-screen">
+              <div class="status-bar"><span>12:30</span><span>Wi-Fi • 95%</span></div>
+              <div class="app-topbar">
+                <button class="icon-btn" onclick="state.mode='paired';state.leftDrawer='sidebar';syncTabs();render()">→</button>
+                <div class="topbar-titles">
+                  <h3>الإعدادات</h3>
+                  <small>تخصيص التطبيق</small>
+                </div>
+              </div>
+              <div class="settings-drawer-bg">
+                ${SETTINGS_ITEMS.map(item => `
+                  <button class="settings-pill ${state.activePage === item.key ? "active" : ""}" onclick="openPage('${item.key}')">
+                    <span class="settings-pill-ico">${item.icon}</span>
+                    <span class="settings-pill-txt">
+                      <strong>${esc(item.label)}</strong>
+                      ${item.subtitle ? `<small>${esc(item.subtitle)}</small>` : ""}
+                    </span>
+                    <span class="chev">‹</span>
+                  </button>
+                `).join("")}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderSwitch(label, on = true, onClickJs = "") {
+      return `
+        <div class="switch-row">
+          <span>${esc(label)}</span>
+          <span class="switch ${on ? "on" : ""}" onclick="${onClickJs || "this.classList.toggle('on')"}"></span>
+        </div>
+      `;
+    }
+
+    function renderSubPageContent(key) {
+      switch (key) {
+        case "appearance": {
+          const styleObj = DESIGN_STYLES.find(s => s[0] === state.designStyle) || DESIGN_STYLES[0];
+          return `
+            <div class="card">
+              <div class="card-title"><span>🌐 اللغة ومظهر التطبيق</span></div>
+              <div class="note">يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً (جرّب الضغط على الألوان والوضع الداكن هنا).</div>
+              <div class="chip-scroll">
+                <button class="chip active">العربية</button>
+                <button class="chip">English</button>
+              </div>
+              <div class="card" style="background:var(--surface-alt);box-shadow:none;padding:10px">
+                <div class="card-title" style="font-size:12.5px">
+                  <span>نوع التصميم (15 نمط)</span>
+                  <span class="tree-badge branch">${styleObj[2]}</span>
+                </div>
+                <div class="chip-scroll">
+                  ${DESIGN_STYLES.map(s => `<button class="chip ${state.designStyle===s[0]?"active":""}" onclick="state.designStyle='${s[0]}';render()">${s[1]}</button>`).join("")}
+                </div>
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:800;color:var(--primary);margin-bottom:6px">لون التطبيق الرسمي (24 لون):</div>
+                <div class="swatch-grid-6">
+                  ${PRIMARY_SWATCHES.map(([hex, name]) => `
+                    <button class="swatch-dot ${state.primaryHex.toLowerCase()===hex.toLowerCase()?"active":""}" title="${name}" style="background:${hex}" onclick="state.primaryHex='${hex}';render()">
+                      ${state.primaryHex.toLowerCase()===hex.toLowerCase()?"✓":""}
+                    </button>
+                  `).join("")}
+                </div>
+              </div>
+              <div>
+                <div style="font-size:12px;font-weight:800;color:var(--primary);margin-bottom:6px">خلفية التطبيق الأم (25 لون):</div>
+                <div class="bg-grid-5">
+                  ${BG_SWATCHES.map(([hex, name]) => {
+                    const bg = hex || "#eef3f8";
+                    const dark = ["#1E293B","#0F172A","#0B1F1A","#1F0D14","#000000"].includes(hex);
+                    const active = state.bgHex.toLowerCase() === hex.toLowerCase();
+                    return `<button class="bg-tile ${active?"active":""}" style="background:${bg};color:${dark?"#fff":"#111827"}" onclick="state.bgHex='${hex}';render()">${active?"✓ ":""}${name}</button>`;
+                  }).join("")}
+                </div>
+              </div>
+              <div class="card" style="padding:0;overflow:hidden;border-width:1.4px">
+                <div style="background:var(--primary);color:#fff;padding:7px 10px;font-size:11.5px;font-weight:800">معاينة: ${styleObj[1]}</div>
+                <div style="padding:10px;display:flex;gap:8px;background:var(--bg)">
+                  <div style="flex:1;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center;font-size:11px;font-weight:700">بطاقة تجريبية</div>
+                  <div style="flex:1;background:var(--primary);color:#fff;border-radius:10px;padding:8px;text-align:center;font-size:11px;font-weight:700">زر رسمي</div>
+                </div>
+              </div>
+              <div style="font-size:12px;font-weight:800">شكل الإطارات:</div>
+              <div class="chip-scroll">
+                <button class="chip">مربع</button><button class="chip">ناعم</button><button class="chip active">مستدير</button><button class="chip">دائري</button>
+              </div>
+              <div style="font-size:12px;font-weight:800;color:var(--primary)">نوع الخط (7 خطوط):</div>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px">
+                ${FONT_OPTIONS.map(([k,l]) => `<button class="chip ${state.fontKey===k?"active":""}" style="border-radius:10px;text-align:right" onclick="state.fontKey='${k}';render()">${l}</button>`).join("")}
+              </div>
+              <div style="font-size:12px;font-weight:800;color:var(--primary)">وزن الخط:</div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px">
+                ${FONT_WEIGHTS.map(([k,l,n]) => `<button class="chip ${state.fontWeight===k?"active":""}" style="border-radius:10px" onclick="state.fontWeight='${k}';render()">${l} (${n})</button>`).join("")}
+              </div>
+              ${renderSwitch("إظهار الظلال", true)}
+              ${renderSwitch("الوضع الداكن", state.darkMode, "state.darkMode=!state.darkMode;render()")}
+              ${renderSwitch("تقليل المسافات", false)}
+              <button class="btn outline" onclick="state.primaryHex='#07549B';state.bgHex='';state.darkMode=false;state.designStyle='material';render()">استعادة المظهر الافتراضي</button>
+            </div>
+          `;
+        }
+
+        case "activation":
+          return `
+            <div class="card">
+              <div class="status-card">
+                <strong>حالة الحساب: تجريبي (فترة 250 سند)</strong>
+                <small>السندات: 18 / 250 (المتبقي: 232 سند)</small>
+              </div>
+              <div class="field"><label>كود الجهاز</label><input value="e052d215556408cc" readonly style="direction:ltr;text-align:right;font-family:monospace" /></div>
+              <div class="btn-row">
+                <button class="btn outline">نسخ الكود</button>
+                <button class="btn green">تفعيل عبر واتساب</button>
+              </div>
+              <div class="note">تتم مزامنة حالة الترخيص مباشرة من لوحة المطورين السحابية عند توفر الإنترنت.</div>
+            </div>
+          `;
+
+        case "profile":
+          return `
+            <div class="card">
+              <div class="card-title"><span>👤 البيانات الشخصية والترويسة</span></div>
+              <div class="field"><label>الإسم باللغة العربية</label><input value="مؤسسة الإداري الشامل للقات" /></div>
+              <div class="field"><label>الإسم باللغة الإنجليزية</label><input value="Smart Admin Pro" /></div>
+              <div class="field"><label>العنوان باللغة العربية</label><input value="اليمن - صنعاء" /></div>
+              <div class="field"><label>العنوان باللغة الإنجليزية</label><input value="Yemen - Sanaa" /></div>
+              <div class="field"><label>أرقام التواصل</label><input value="773544574" /></div>
+              <div class="btn-row">
+                <button class="btn outline">🖼️ اختر الشعار</button>
+                <button class="btn outline">🔖 اختر الختم</button>
+              </div>
+              <button class="btn outline">✍️ إضافة التوقيع الخاص بك</button>
+              <div class="card-title" style="font-size:12.5px">أحجام الطباعة والخط</div>
+              <div class="mini-row"><span>حجم الشعار عند الطباعة</span><div class="stepper" style="width:120px"><button class="minus">−</button><b>0.0</b><button class="plus">+</button></div></div>
+              <div class="mini-row"><span>حجم التوقيع عند الطباعة</span><div class="stepper" style="width:120px"><button class="minus">−</button><b>0.0</b><button class="plus">+</button></div></div>
+              <div class="mini-row"><span>حجم الختم عند الطباعة</span><div class="stepper" style="width:120px"><button class="minus">−</button><b>0.0</b><button class="plus">+</button></div></div>
+              <div class="field"><label>خط الترويسة</label><select><option>Cairo</option><option>Tajawal</option><option>Amiri</option></select></div>
+            </div>
+          `;
+
+        case "baseCurrency":
+          return `
+            <div class="card">
+              <div class="card-title"><span>💱 عملة التطبيق الأساسية</span></div>
+              <div class="note">يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.</div>
+              <div class="field"><label>العملة الأساسية للتطبيق</label><select><option>يمني قديم (ي.ق)</option><option>يمني جديد (ي.ج)</option></select></div>
+              <div class="card-title" style="font-size:13px">🏦 تحديد عملة الحسابات</div>
+              <div class="field"><label>حسابات الاجارات جديد</label><select><option>يمني جديد</option></select></div>
+              <div class="field"><label>حسابات الرعية</label><select><option>يمني قديم</option></select></div>
+              <div class="field"><label>حسابات المصروفات للعمال والمواد</label><select><option>يمني قديم</option></select></div>
+              <div class="field"><label>حسابات الارباح للمورد والبياعين</label><select><option>يمني جديد</option></select></div>
+              <div class="field"><label>حسابات التفصيل للبياعين</label><select><option>يمني جديد</option></select></div>
+              <div class="card" style="background:var(--primary-soft);box-shadow:none">
+                <div class="card-title" style="font-size:13px">🛒 عملة الشراء والعمليات المرتبطة</div>
+                <button class="btn">الشراء اختيار: يمني قديم</button>
+                <div style="font-size:11px;line-height:1.7">تُفعَّل تلقائياً لـ: الشراء من الرعية • تقسيم الخرج قديم • موزع القات • الأسابيع • فواتير المصروفات</div>
+              </div>
+              <div class="card" style="background:var(--surface-alt);box-shadow:none">
+                <div class="card-title" style="font-size:12.5px;color:var(--ink)">🔒 حسابات تلقائية</div>
+                <div class="mini-row"><span>الصرافين جنوب</span><b style="color:var(--primary)">يمني جديد (تلقائي)</b></div>
+                <div class="mini-row"><span>الصرافين شمال</span><b style="color:var(--primary)">يمني قديم (تلقائي)</b></div>
+                <div class="mini-row"><span>تقسيم الخرج الاجارات جديد</span><b style="color:var(--primary)">يمني جديد (تلقائي)</b></div>
+              </div>
+            </div>
+          `;
+
+        case "currencies":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🪙 العملات وأسعار الصرف</span></div>
+              ${[
+                ["ي.ق","يمني قديم (الافتراضية)","1.0"],
+                ["ي.ج","يمني جديد","3.5"],
+                ["ر.س","ريال سعودي","140.0"]
+              ].map(([sym,name,rate]) => `
+                <div class="item-card">
+                  <div class="circle-badge">${sym}</div>
+                  <div style="flex:1">
+                    <div style="font-size:13px;font-weight:800">${name}</div>
+                    <div style="font-size:11px;color:var(--muted)">سعر الصرف: ${rate}</div>
+                  </div>
+                  <span>✏️ 🗑️</span>
+                </div>
+              `).join("")}
+              <button class="btn">＋ إضافة عملة</button>
+            </div>
+          `;
+
+        case "trash":
+          return `
+            <div class="card">
+              <div class="card-title"><span>♻️ سلة المحذوفات</span><button class="chip" style="color:var(--red)">تفريغ الكل</button></div>
+              <div class="chip-scroll">
+                <button class="chip ${state.trashTab==="الكل"?"active":""}" onclick="state.trashTab='الكل';render()">الكل (0)</button>
+                ${TRASH_SECTIONS.map(([ico,lbl]) => `
+                  <button class="chip ${state.trashTab===lbl?"active":""}" onclick="state.trashTab='${lbl}';render()">${ico} ${lbl}</button>
+                `).join("")}
+              </div>
+              <div class="note" style="text-align:center;padding:24px 12px">سلة المحذوفات فارغة حالياً في قسم «${state.trashTab}».</div>
+            </div>
+          `;
+
+        case "messages":
+          return `
+            <div class="card">
+              <div class="card-title"><span>💬 إعدادات الرسائل والواتساب</span></div>
+              <div class="note">يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.</div>
+              <div class="field"><label>رقم واتساب الإرسال مع رمز الدولة</label><input value="967xxxxxxxxx" /></div>
+              ${renderSwitch("إتاحة إرسال الفواتير عبر واتساب", true)}
+              ${renderSwitch("إتاحة إشعارات السداد عبر واتساب", true)}
+            </div>
+          `;
+
+        case "printing":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🖨️ إعدادات الطباعة</span></div>
+              <div class="note">يُطبَّق أي تغيير مباشرة ويُحفظ تلقائياً.</div>
+              <div class="field"><label>حجم الورق</label><select><option>A4</option><option>A5</option><option>80mm</option><option>58mm</option></select></div>
+              <div class="chip-scroll">
+                <button class="chip active">عمودي</button>
+                <button class="chip">أفقي</button>
+              </div>
+              ${renderSwitch("طباعة اسم المنشأة في الترويسة", true)}
+              ${renderSwitch("طباعة التاريخ", true)}
+              ${renderSwitch("طباعة الوقت", true)}
+              ${renderSwitch("طباعة ملاحظة الحساب", true)}
+              <button class="btn" style="background:#0d47a1" onclick="openPage('docDesigner')">📐 إعداد المستندات (تصميم المستندات والمعاينة)</button>
+              <div class="note">تحكم كامل في القوالب، الترويسة والشعار، الخطوط والألوان، التواقيع والختم، التذييل، الإطار والعلامة المائية.</div>
+            </div>
+          `;
+
+        case "docDesigner":
+          return `
+            <div class="card">
+              <div class="card-title"><span>📐 إعداد المستندات والمعاينة</span><button class="chip" onclick="openPage('printing')">رجوع للطباعة</button></div>
+              <div class="note">صفحة متفرعة داخل إعدادات الطباعة تحتوي على 9 أقسام تصميم قابلة للمعاينة الفورية:</div>
+              ${DOC_DESIGN_SECTIONS.map((s,i) => `
+                <div class="item-card" style="padding:9px 11px">
+                  <div class="circle-badge" style="width:30px;height:30px;font-size:12px">${i+1}</div>
+                  <div style="flex:1;font-size:12.5px;font-weight:800">${s}</div>
+                  <span class="chev">‹</span>
+                </div>
+              `).join("")}
+            </div>
+          `;
+
+        case "privateAccounts":
+          return `
+            <div class="card">
+              <div class="card-title"><span>👥 إعدادات الحسابات الخصوصية</span></div>
+              ${renderSwitch("تفعيل الحسابات الخصوصية", true)}
+              ${renderSwitch("إتاحة طباعة كشوف الحسابات الخصوصية", true)}
+              ${renderSwitch("إتاحة إرسال كشوف الحسابات عبر واتساب", true)}
+              <div class="note">تتحكم هذه الخيارات في ظهور الصفحة ووسائل الإرسال والطباعة فقط.</div>
+            </div>
+          `;
+
+        case "accountFolders": {
+          const activeTuple = FOLDER_CATEGORIES.find(c => c[0] === state.activeFolderCat) || FOLDER_CATEGORIES[0];
+          return `
+            <div class="card">
+              <div class="card-title"><span>📁 فلترة الحسابات في أماكن</span></div>
+              <div class="card" style="text-align:center;box-shadow:none;background:var(--green-soft);border-color:#9dd6b8">
+                <div style="font-size:28px">📁</div>
+                <strong style="color:var(--green);font-size:14px">ميزة الأماكن مفعّلة</strong>
+                <div style="font-size:11px;color:#1e4d3b">تبدأ صفحات الحسابات بصفحة الأماكن مع إمكانية إنشاء أماكن وتوزيع الحسابات بينها.</div>
+                <button class="btn red">إلغاء التفعيل</button>
+              </div>
+              <div class="card-title" style="font-size:13px"><span>📍 إدارة الأماكن (${activeTuple[1]})</span><button class="chip active">＋ إضافة مكان</button></div>
+              <div class="chip-scroll">
+                ${FOLDER_CATEGORIES.map(([k,lbl]) => `<button class="chip ${state.activeFolderCat===k?"active":""}" onclick="state.activeFolderCat='${k}';render()">${lbl}</button>`).join("")}
+              </div>
+              ${activeTuple[2].map(name => `
+                <div class="item-card">
+                  <div class="circle-badge">📁</div>
+                  <div style="flex:1">
+                    <div style="font-size:13px;font-weight:800">${name}</div>
+                    <div style="font-size:11px;color:var(--muted)">عرض وتعديل وحذف المكان</div>
+                  </div>
+                  <span>✏️ 🗑️</span>
+                </div>
+              `).join("")}
+            </div>
+          `;
+        }
+
+        case "qatTypes":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🌿 تفعيل أو إلغاء الشروات</span><span class="tree-badge branch">3 من 4 مفعّل</span></div>
+              <div class="note">إلغاء التفعيل يخفي الشروة فقط دون حذف أي بيانات سابقة.</div>
+              <div class="btn-row">
+                <button class="btn">تفعيل الكل</button>
+                <button class="btn outline">إلغاء الكل</button>
+              </div>
+              ${[["شروة أولى",true],["شروة ثانية",true],["شروة ثالثة",true],["شروة خاصة",false]].map(([name,on]) => `
+                <div class="item-card">
+                  <div class="circle-badge" style="background:${on?"var(--green-soft)":"var(--surface-alt)"};color:${on?"var(--green)":"var(--muted)"}">🌿</div>
+                  <div style="flex:1"><strong style="font-size:13px">${name}</strong><div style="font-size:10.5px;color:${on?"var(--green)":"var(--red)"}">${on?"مفعّل":"مخفي"}</div></div>
+                  <span class="switch ${on?"on":""}" onclick="this.classList.toggle('on')"></span>
+                </div>
+              `).join("")}
+            </div>
+          `;
+
+        case "appLock":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🔒 قفل التطبيق</span></div>
+              <div class="note">عند تطابق الرمز (4 أرقام أو أكثر) يُحفظ فوراً تلقائياً.</div>
+              ${renderSwitch("تفعيل قفل التطبيق", false)}
+              ${renderSwitch("السماح بفتح القفل بالبصمة", true)}
+              <div class="field"><label>رمز القفل (4 أرقام أو أكثر)</label><input type="password" placeholder="••••" /></div>
+              <div class="field"><label>تأكيد الرمز</label><input type="password" placeholder="••••" /></div>
+            </div>
+          `;
+
+        case "gdriveBackup":
+          return `
+            <div class="card">
+              <div class="card-title"><span>☁️ حساب جوجل درايف</span></div>
+              <div class="note">ربط الحساب للنسخ الاحتياطي التلقائي والاستعادة بين الأجهزة.</div>
+              <button class="btn">ربط حساب Google Drive</button>
+              <button class="btn outline">الطريقة البديلة (اختيار الحساب يدوياً)</button>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>النسخ عند الخروج والنسخ اليومي</span></div>
+              <div class="field"><label>مجلد النسخ التلقائي (ثابت)</label><input value="RYH" readonly /></div>
+              <div class="field"><label>بداية اسم النسخة الاحتياطية</label><input value="RYH" /></div>
+              ${renderSwitch("النسخ عند الخروج", true)}
+              ${renderSwitch("تكرار تنبيه الخروج", false)}
+            </div>
+            <div class="card">
+              <div class="card-title"><span>📊 نسخ احتياطي للبيانات</span></div>
+              <div class="note">التكرار: كل 6 ساعات • وقت النسخ المجدول</div>
+              <button class="btn green">نسخ احتياطي الآن (مجلد RYH)</button>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>📸 نسخ احتياطي للصور والشعارات</span></div>
+              ${renderSwitch("WiFi فقط", true)}
+              ${renderSwitch("أثناء الشحن فقط", false)}
+              <button class="btn outline">نسخ الصور الآن</button>
+            </div>
+            <div class="card">
+              <div class="card-title"><span>💾 نسخة احتياطية محلية على الهاتف</span></div>
+              <div class="btn-row">
+                <button class="btn">تنزيل JSON</button>
+                <button class="btn outline">استعادة ملف</button>
+              </div>
+            </div>
+          `;
+
+        case "backup":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🗃️ النسخ الاحتياطي والاستعادة</span></div>
+              <div class="btn-row">
+                <button class="btn">⬇️ تنزيل نسخة</button>
+                <button class="btn outline">♻️ استعادة نسخة</button>
+              </div>
+              <div class="divider"></div>
+              <strong style="color:var(--red);font-size:13px">⚠️ حذف جميع البيانات</strong>
+              <div class="note">تحذير: سيؤدي هذا الإجراء إلى حذف بيانات المتجر المحلية ولا يمكن التراجع عنه.</div>
+              <button class="btn red">🗑️ حذف جميع البيانات نهائياً</button>
+            </div>
+          `;
+
+        case "permissions":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🛡️ أذونات التطبيق</span></div>
+              ${renderSwitch("السماح بالكاميرا (لإرفاق صور الفواتير)", true)}
+              ${renderSwitch("السماح بالإشعارات", true)}
+              ${renderSwitch("السماح بالملفات (للنسخ الاحتياطي)", true)}
+              <div class="note">قد يطلب نظام الهاتف الإذن الفعلي عند الاستخدام.</div>
+            </div>
+          `;
+
+        case "ai":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🔔 الذكاء الاصطناعي والتنبيهات</span></div>
+              ${renderSwitch("تفعيل ميزات الذكاء الاصطناعي", true)}
+              ${renderSwitch("تنبيهات انخفاض المخزون", true)}
+              ${renderSwitch("تنبيهات تواريخ الانتهاء", true)}
+              ${renderSwitch("تنبيهات الأرباح والمصروفات", true)}
+            </div>
+          `;
+
+        case "askAi":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🤖 اسأل الذكاء الاصطناعي</span></div>
+              <div class="field"><label>اكتب سؤالك عن المبيعات أو المخزون أو الأرباح</label><textarea rows="4" placeholder="مثال: ما صافي أرباح هذا الأسبوع؟"></textarea></div>
+              <button class="btn">إرسال السؤال</button>
+            </div>
+          `;
+
+        case "tutorial":
+          return `
+            <div class="card">
+              <div class="card-title"><span>▶️ شرح التطبيق</span></div>
+              <div class="field"><label>رابط شرح التطبيق على YouTube</label><input value="https://youtube.com/..." /></div>
+              <button class="btn">فتح الشرح</button>
+            </div>
+          `;
+
+        case "terms":
+        case "privacy":
+          return `
+            <div class="card">
+              <div class="card-title"><span>${key==="terms"?"📄 شروط الخدمة":"🔐 سياسة الخصوصية"}</span></div>
+              <div class="note">يُحفظ النص تلقائياً عند التعديل.</div>
+              <div class="field"><textarea rows="7">${key==="terms"?"نص شروط استخدام التطبيق...":"نص سياسة الخصوصية وحماية البيانات..."}</textarea></div>
+            </div>
+          `;
+
+        case "contact":
+          return `
+            <div class="card">
+              <div class="card-title"><span>📞 تواصل معنا عبر واتساب</span></div>
+              <div class="note">انقر الزر أدناه للتواصل المباشر مع الدعم والإدارة عبر واتساب.</div>
+              <button class="btn green">💬 مراسلة عبر واتساب (00967773544574)</button>
+            </div>
+          `;
+
+        case "support":
+          return `
+            <div class="card">
+              <div class="card-title"><span>🟢 واتساب الدعم</span></div>
+              <div class="field"><label>رقم واتساب الدعم مع رمز الدولة</label><input value="967773544574" /></div>
+              <button class="btn green">فتح واتساب الدعم</button>
+            </div>
+          `;
+
+        case "share":
+          return `
+            <div class="card">
+              <div class="card-title"><span>↗️ مشاركة التطبيق</span></div>
+              <div class="btn-row">
+                <button class="btn">مشاركة التطبيق</button>
+                <button class="btn outline">نسخ الوصف</button>
+              </div>
+            </div>
+          `;
+
+        case "about":
+          return `
+            <div class="card">
+              <div class="card-title"><span>ℹ️ عن التطبيق</span></div>
+              <div class="mini-row"><b>الاسم</b><span>الإداري الشامل برو</span></div>
+              <div class="mini-row"><b>الوصف</b><span>إدارة التحويلات للقات شمال وجنوب</span></div>
+              <div class="mini-row"><b>نوع التطبيق</b><span>Jetpack Compose</span></div>
+              <div class="mini-row"><b>الإصدار</b><span>15.0.3</span></div>
+              <div class="note">تُحفظ جميع البيانات محلياً على الجهاز.</div>
+            </div>
+          `;
+
+        default:
+          return `
+            <div class="card">
+              <div class="card-title"><span>${esc(PAGE_TITLES[key] || "صفحة فرعية")}</span></div>
+              <div class="note">هذه صفحة عملية مرتبطة من القائمة السريعة المقابلة داخل التطبيق.</div>
+            </div>
+          `;
+      }
+    }
+
+    function renderSubPagePhone() {
+      const title = PAGE_TITLES[state.activePage] || "الإعدادات";
+      return `
+        <div class="phone-wrap">
+          <div class="phone-caption">صفحة الفرع: ${esc(title)}</div>
+          <div class="phone-frame">
+            <div class="phone-screen">
+              <div class="status-bar"><span>12:30</span><span>Wi-Fi • 95%</span></div>
+              <div class="app-topbar">
+                <button class="icon-btn" title="رجوع" onclick="state.leftDrawer='settings';render()">→</button>
+                <div class="topbar-titles">
+                  <h3>${esc(title)}</h3>
+                  <small>تخصيص التطبيق</small>
+                </div>
+              </div>
+              <div class="subpage-scroll">
+                ${renderSubPageContent(state.activePage)}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderMapView() {
+      return `
+        <div class="map-grid">
+          <div class="map-card">
+            <h3>☰ القائمة الجانبية الرئيسية</h3>
+            <div class="map-list">
+              ${SIDEBAR_TOP.map(item => `
+                <button class="map-item" onclick="openPage('${item.key}')">
+                  <span>${item.icon} ${esc(item.label)}</span>
+                  <span class="tree-badge ${item.branch?"branch":""}">${item.branch?"يفتح قائمة الإعدادات":"صفحة"}</span>
+                </button>
+              `).join("")}
+              ${SIDEBAR_CATEGORIES.map(cat => `
+                <div style="margin-top:8px;font-size:12.5px;font-weight:800;color:#07549b">${cat.icon} ${esc(cat.label)}</div>
+                <div class="map-sub">
+                  ${cat.items.map(sub => `
+                    <button onclick="openPage('${sub.key}')">${sub.icon} ${esc(sub.label)} ${sub.soon?'<span class="pill-soon">قريباً</span>':''}</button>
+                  `).join("")}
+                </div>
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="map-card">
+            <h3>⚙️ قائمة الإعدادات (14 قسم)</h3>
+            <div class="map-list">
+              ${SETTINGS_ITEMS.map(item => `
+                <button class="map-item" onclick="openPage('${item.key}')">
+                  <span>${item.icon} ${esc(item.label)}</span>
+                  <span class="chev">‹</span>
+                </button>
+                ${item.key === "printing" ? `
+                  <div class="map-sub">
+                    <button onclick="openPage('docDesigner')">📐 إعداد المستندات (9 أقسام فرعية للتصميم والمعاينة)</button>
+                  </div>
+                ` : ""}
+                ${item.key === "accountFolders" ? `
+                  <div class="map-sub">
+                    ${FOLDER_CATEGORIES.map(([k,lbl]) => `<button onclick="state.activeFolderCat='${k}';openPage('accountFolders')">📍 أماكن قسم ${lbl}</button>`).join("")}
+                  </div>
+                ` : ""}
+              `).join("")}
+            </div>
+          </div>
+
+          <div class="map-card">
+            <h3>▤ القائمة السريعة (الجهة المقابلة)</h3>
+            <div class="map-list">
+              ${QUICK_DRAWER.map(item => `
+                <button class="map-item" onclick="openPage('${item.key}')">
+                  <span>${item.icon} ${esc(item.label)}</span>
+                  ${item.soon?'<span class="pill-soon">قريباً</span>':'<span class="chev">‹</span>'}
+                </button>
+              `).join("")}
+            </div>
+            <h3 style="margin-top:18px">📐 فروع إعداد المستندات (9 أقسام)</h3>
+            <div class="map-sub">
+              ${DOC_DESIGN_SECTIONS.map((s,i) => `<button onclick="openPage('docDesigner')">${i+1}. ${s}</button>`).join("")}
+            </div>
+            <h3 style="margin-top:18px">♻️ أقسام سلة المحذوفات (15 قسماً)</h3>
+            <div class="map-sub">
+              ${TRASH_SECTIONS.map(([ico,lbl]) => `<button onclick="state.trashTab='${lbl}';openPage('trash')">${ico} ${lbl}</button>`).join("")}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function toggleCat(id) {
+      state.expandedCats[id] = !state.expandedCats[id];
+      render();
+    }
+
+    function render() {
+      applyThemeVars();
+      const ws = document.getElementById("workspace");
+      const treePanel = document.getElementById("treePanel");
+      const stage = document.getElementById("stage");
+
+      if (state.mode === "map") {
+        ws.classList.add("map-mode");
+        treePanel.classList.add("hidden");
+        stage.innerHTML = renderMapView();
+        return;
+      }
+
+      ws.classList.remove("map-mode");
+      treePanel.classList.remove("hidden");
+      renderTree();
+
+      if (state.mode === "sidebar") {
+        state.leftDrawer = "sidebar";
+        stage.innerHTML = renderSidebarPhone();
+      } else if (state.mode === "settings") {
+        stage.innerHTML = renderSettingsOnlyPhone();
+      } else {
+        stage.innerHTML = renderSidebarPhone() + renderSubPagePhone();
+      }
+    }
+
+    document.querySelectorAll(".view-tab").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.mode = btn.dataset.mode;
+        if (state.mode === "settings") state.leftDrawer = "settings";
+        if (state.mode === "sidebar") state.leftDrawer = "sidebar";
+        syncTabs();
+        render();
+      });
+    });
+
+    document.getElementById("treeSearch").addEventListener("input", renderTree);
+
+    render();
+  </script>
+</body>
+</html>

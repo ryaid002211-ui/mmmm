@@ -129,6 +129,7 @@ fun GoogleDriveBackupScreen(
     var pendingAction by remember { mutableStateOf<PendingDriveAction?>(null) }
     var pendingTargetEmail by remember { mutableStateOf<String?>(null) }
     var lastError by remember { mutableStateOf<String?>(null) }
+    var useLegacyPicker by remember { mutableStateOf(false) }
 
     val ignoringBattery = remember {
         runCatching {
@@ -146,7 +147,9 @@ fun GoogleDriveBackupScreen(
             when (action) {
                 PendingDriveAction.CONNECT -> {
                     busyMessage = "جاري جلب بيانات الحساب والنسخ..."
-                    GoogleDriveManager.fetchUserEmail(token).onSuccess { email ->
+                    val fallback = pendingTargetEmail?.takeIf { it.isNotBlank() } ?: s.gdriveEmail.takeIf { it.isNotBlank() }
+                    GoogleDriveManager.fetchUserEmail(token, fallbackEmail = fallback).onSuccess { email ->
+                        pendingTargetEmail = null
                         StoreRepository.update {
                             it.settings.gdriveConnected = true
                             it.settings.gdriveEmail = email
@@ -156,6 +159,8 @@ fun GoogleDriveBackupScreen(
                         }
                         GoogleDriveManager.listBackups(token, activeFolder).onSuccess { files ->
                             remoteFiles = files
+                        }.onFailure { listErr ->
+                            lastError = listErr.message
                         }
                         GoogleDriveScheduler.applySchedules(context, StoreRepository.store.value.settings)
                         StoreRepository.showToast("تم ربط حساب Google Drive بنجاح")
@@ -274,23 +279,94 @@ fun GoogleDriveBackupScreen(
         }
     }
 
+    val legacyConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val action = pendingAction ?: PendingDriveAction.CONNECT
+        val email = pendingTargetEmail?.trim().orEmpty()
+        pendingAction = null
+        if (result.resultCode == Activity.RESULT_OK && email.isNotBlank()) {
+            scope.launch {
+                busyMessage = "جاري إتمام الربط عبر الطريقة البديلة..."
+                when (val outcome = GoogleDriveManager.requestLegacyToken(context, email)) {
+                    is DriveAuthOutcome.Authorized -> {
+                        busyMessage = null
+                        executeWithToken(action, outcome.accessToken)
+                    }
+                    is DriveAuthOutcome.Error -> {
+                        busyMessage = null
+                        lastError = outcome.message
+                        StoreRepository.showToast(outcome.message)
+                    }
+                    else -> {
+                        busyMessage = null
+                        val msg = "لم تكتمل الموافقة على صلاحية Google Drive."
+                        lastError = msg
+                        StoreRepository.showToast(msg)
+                    }
+                }
+            }
+        } else {
+            val msg = GoogleDriveManager.inspectCancelledResult(context, result.data, result.resultCode)
+            lastError = msg
+            StoreRepository.showToast("لم يكتمل الربط بالطريقة البديلة.")
+        }
+    }
+
+    fun runLegacyConnect(email: String, action: PendingDriveAction = PendingDriveAction.CONNECT) {
+        scope.launch {
+            lastError = null
+            pendingTargetEmail = email
+            busyMessage = "جاري التحقق من صلاحية Drive..."
+            when (val outcome = GoogleDriveManager.requestLegacyToken(context, email)) {
+                is DriveAuthOutcome.Authorized -> {
+                    busyMessage = null
+                    executeWithToken(action, outcome.accessToken)
+                }
+                is DriveAuthOutcome.NeedsLegacyConsent -> {
+                    busyMessage = null
+                    pendingAction = action
+                    legacyConsentLauncher.launch(outcome.intent)
+                }
+                is DriveAuthOutcome.Error -> {
+                    busyMessage = null
+                    lastError = outcome.message
+                    StoreRepository.showToast(outcome.message)
+                }
+                else -> {
+                    busyMessage = null
+                }
+            }
+        }
+    }
+
+    val consentLauncherHolder = remember { mutableStateOf<androidx.activity.result.ActivityResultLauncher<IntentSenderRequest>?>(null) }
     val consentLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         val action = pendingAction ?: PendingDriveAction.CONNECT
         pendingAction = null
         if (result.resultCode == Activity.RESULT_OK) {
-            GoogleDriveManager.extractTokenFromResult(context, result.data)
-                .onSuccess { token -> executeWithToken(action, token) }
-                .onFailure {
-                    lastError = it.message
-                    StoreRepository.showToast(it.message ?: "فشل التحقق من حساب Google")
+            when (val outcome = GoogleDriveManager.extractOutcomeFromResult(context, result.data)) {
+                is DriveAuthOutcome.Authorized -> executeWithToken(action, outcome.accessToken)
+                is DriveAuthOutcome.NeedsConsent -> {
+                    pendingAction = action
+                    consentLauncherHolder.value?.launch(IntentSenderRequest.Builder(outcome.pendingIntent).build())
                 }
+                is DriveAuthOutcome.Error -> {
+                    lastError = outcome.message
+                    StoreRepository.showToast(outcome.message)
+                }
+                else -> Unit
+            }
         } else {
             pendingRestoreFile = null
-            StoreRepository.showToast("تم إلغاء عملية الربط.")
+            val diag = GoogleDriveManager.inspectCancelledResult(context, result.data, result.resultCode)
+            lastError = diag
+            StoreRepository.showToast("تم إلغاء عملية الربط (${result.resultCode}).")
         }
     }
+    SideEffect { consentLauncherHolder.value = consentLauncher }
 
     fun runAuthorized(
         action: PendingDriveAction,
@@ -306,18 +382,29 @@ fun GoogleDriveBackupScreen(
                     return@launch
                 }
             }
-            val effectiveEmail = targetEmail ?: pendingTargetEmail ?: s.gdriveEmail.takeIf { it.isNotBlank() }
+            // Avoid pinning a stale saved email during a fresh connect flow
+            val effectiveEmail = when {
+                !targetEmail.isNullOrBlank() -> targetEmail
+                forceFreshConsent && !pendingTargetEmail.isNullOrBlank() -> pendingTargetEmail
+                forceFreshConsent -> null
+                else -> pendingTargetEmail ?: s.gdriveEmail.takeIf { it.isNotBlank() }
+            }
+            lastError = null
             busyMessage = "جاري التواصل مع Google..."
             when (val auth = GoogleDriveManager.requestAuthorization(context, effectiveEmail)) {
                 is DriveAuthOutcome.Authorized -> {
                     busyMessage = null
-                    pendingTargetEmail = null
                     executeWithToken(action, auth.accessToken)
                 }
                 is DriveAuthOutcome.NeedsConsent -> {
                     busyMessage = null
                     pendingAction = action
                     consentLauncher.launch(IntentSenderRequest.Builder(auth.pendingIntent).build())
+                }
+                is DriveAuthOutcome.NeedsLegacyConsent -> {
+                    busyMessage = null
+                    pendingAction = action
+                    legacyConsentLauncher.launch(auth.intent)
                 }
                 is DriveAuthOutcome.Error -> {
                     busyMessage = null
@@ -333,11 +420,17 @@ fun GoogleDriveBackupScreen(
     val accountPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
+        val legacy = useLegacyPicker
+        useLegacyPicker = false
         if (result.resultCode == Activity.RESULT_OK) {
             val chosenEmail = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)
             if (!chosenEmail.isNullOrBlank()) {
                 pendingTargetEmail = chosenEmail
-                runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true, targetEmail = chosenEmail)
+                if (legacy) {
+                    runLegacyConnect(chosenEmail)
+                } else {
+                    runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true, targetEmail = chosenEmail)
+                }
             } else {
                 runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true)
             }
@@ -346,11 +439,13 @@ fun GoogleDriveBackupScreen(
         }
     }
 
-    fun launchAccountChooser() {
+    fun launchAccountChooser(legacyFallback: Boolean = false) {
+        useLegacyPicker = legacyFallback
         runCatching {
             val intent = GoogleDriveManager.createChooseAccountIntent(s.gdriveEmail.takeIf { it.isNotBlank() })
             accountPickerLauncher.launch(intent)
         }.onFailure {
+            useLegacyPicker = false
             runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true)
         }
     }
@@ -445,13 +540,33 @@ fun GoogleDriveBackupScreen(
                     border = BorderStroke(1.dp, RedDanger.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = RedDanger, modifier = Modifier.size(20.dp))
-                        Text(err, fontSize = 12.sp, color = RedDanger, modifier = Modifier.weight(1f))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = RedDanger, modifier = Modifier.size(20.dp))
+                            Text(err, fontSize = 12.sp, color = RedDanger, modifier = Modifier.weight(1f))
+                        }
+                        if (!s.gdriveConnected) {
+                            OutlinedButton(
+                                onClick = { launchAccountChooser(legacyFallback = true) },
+                                enabled = busyMessage == null,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("gdrive_legacy_connect_button"),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, DrivePrimaryBlue.copy(alpha = 0.6f))
+                            ) {
+                                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp), tint = DrivePrimaryBlue)
+                                Spacer(Modifier.width(6.dp))
+                                Text("الطريقة البديلة (اختيار الحساب يدوياً)", color = DrivePrimaryBlue, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                            }
+                        }
                     }
                 }
             }
@@ -626,7 +741,7 @@ fun GoogleDriveBackupScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Button(
-                        onClick = { launchAccountChooser() },
+                        onClick = { runAuthorized(PendingDriveAction.CONNECT, forceFreshConsent = true) },
                         enabled = busyMessage == null,
                         modifier = Modifier
                             .fillMaxWidth()

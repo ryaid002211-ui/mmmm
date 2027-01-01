@@ -49,17 +49,6 @@ fun DailySellersScreen(
     onBack: () -> Unit
 ) {
     val store by StoreRepository.store.collectAsState()
-    if (!store.settings.dailySellersSetupCompleted) {
-        DailySellersSetupGuide(
-            accounts = store.dailySellerAccounts,
-            weeks = store.dailySellerWeeks,
-            onBack = onBack,
-            onFinish = {
-                StoreRepository.update { it.settings.dailySellersSetupCompleted = true }
-            }
-        )
-        return
-    }
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val curLabel = StoreRepository.currencyLabel(store.settings.currency, store.currencies)
@@ -324,6 +313,19 @@ fun DailySellersScreen(
                             currencyLabel = curLabel,
                             agg = allAgg
                         )
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "تُنسخ أسماء الحسابات تلقائياً من حسابات التفصيل للبياعين، وتبقى منفصلة تماماً دون أي تداخل في المعاملات أو الأسابيع.",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
+                        }
                         if (store.dailySellerAccounts.isEmpty()) {
                             DailyEmptyState("👥", "لا توجد حسابات مضافة.\nاضغط على زر ＋ لإضافة حساب جديد.")
                         } else {

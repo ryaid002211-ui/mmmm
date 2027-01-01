@@ -21,6 +21,7 @@ import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +54,8 @@ fun HomeScreen(
     onOpenReceiveFromProfit: () -> Unit = {},
     onOpenSendProfit: (String) -> Unit = {}
 ) {
+    var showPaySellerToRentDialog by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -86,50 +89,6 @@ fun HomeScreen(
                         expanded = sendMenuExpanded,
                         onDismissRequest = { sendMenuExpanded = false }
                     ) {
-                        DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_supplier_profit"),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocalShipping,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            text = {
-                                Text(
-                                    text = "ارسال الارباح قسم المورد من تفصيل البياعين الي حسابات الارباح",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp
-                                )
-                            },
-                            onClick = {
-                                sendMenuExpanded = false
-                                onOpenSendProfit("p1")
-                            }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                        DropdownMenuItem(
-                            modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_seller_profit"),
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Rounded.Groups,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            text = {
-                                Text(
-                                    text = "ارسال الارباح قسم البياع من تفاصيل البياعين الي حساب الارباح للبياع",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 13.5.sp
-                                )
-                            },
-                            onClick = {
-                                sendMenuExpanded = false
-                                onOpenSendProfit("p2")
-                            }
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                         DropdownMenuItem(
                             modifier = Modifier.heightIn(min = 52.dp).testTag("quick_send_profit_withdraw_seller"),
                             leadingIcon = {
@@ -191,21 +150,21 @@ fun HomeScreen(
                             modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_rent_from_customer"),
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.Groups,
+                                    imageVector = Icons.Rounded.ReceiptLong,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
                             text = {
                                 Text(
-                                    text = "تسديد الاجارات الجديدة من حساب بياع الئ صاحب النقل",
+                                    text = "تسديد صاحب الاجارات جديد من حساب البياع خصم من بيع الاسبوع",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp
                                 )
                             },
                             onClick = {
                                 payMenuExpanded = false
-                                onNavigate("rentDistribute")
+                                showPaySellerToRentDialog = true
                             }
                         )
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -220,7 +179,7 @@ fun HomeScreen(
                             },
                             text = {
                                 Text(
-                                    text = "تسديد الرعوي من البرقه",
+                                    text = "تسديد الرعوي من الصرافه",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp
                                 )
@@ -235,14 +194,14 @@ fun HomeScreen(
                             modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_rent_from_cashbox"),
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.ReceiptLong,
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
                             text = {
                                 Text(
-                                    text = "تسديد السرعات من سرعه الئ صاحب الانقاذ",
+                                    text = "تسديد صاحب الاجارات من الصرافه",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp
                                 )
@@ -257,14 +216,14 @@ fun HomeScreen(
                             modifier = Modifier.heightIn(min = 52.dp).testTag("quick_pay_expense_from_cashbox"),
                             leadingIcon = {
                                 Icon(
-                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    imageVector = Icons.Rounded.Payments,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             },
                             text = {
                                 Text(
-                                    text = "تسديد المخارجات من تسديده الئ حسابات العمال تضامن",
+                                    text = "تسديد المخروجات للعمال من الصرافه",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.5.sp
                                 )
@@ -413,6 +372,16 @@ fun HomeScreen(
             onClick = { onNavigate("cashboxesSouth") }
         )
         Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    if (showPaySellerToRentDialog) {
+        val store by StoreRepository.store.collectAsState()
+        PaySellerToRentAccountDialog(
+            customer = null,
+            store = store,
+            onSaved = { showPaySellerToRentDialog = false },
+            onDismiss = { showPaySellerToRentDialog = false }
+        )
     }
 }
 

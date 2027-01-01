@@ -120,9 +120,10 @@ class ProfitPartnerTransferTest {
         // Ensure JSON codec round-trips isolated profitPartners cleanly
         val encoded = YafaceJsonCodec.encode(st)
         val decoded = YafaceJsonCodec.decode(encoded)
-        assertEquals(1, decoded.profitPartners.size)
-        assertEquals(1400.0, decoded.profitPartners.first().balance, 0.001)
-        assertEquals(1, decoded.profitPartners.first().transactions.size)
+        assertTrue(decoded.profitPartners.any { it.id == partner.id })
+        val targetPartner = decoded.profitPartners.first { it.id == partner.id }
+        assertEquals(1400.0, targetPartner.balance, 0.001)
+        assertEquals(1, targetPartner.transactions.size)
         assertEquals(1, decoded.suppliers.size)
     }
 

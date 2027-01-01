@@ -42,12 +42,14 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 data class ChatMessage(
     val sender: String, // "user" or "model"
     val text: String,
-    val time: String = ""
+    val time: String = "",
+    val isError: Boolean = false
 )
 
 sealed interface SmartAiUiState {
     data object Idle : SmartAiUiState
     data object Loading : SmartAiUiState
+    data class Streaming(val text: String) : SmartAiUiState
     data class Success(val messages: List<ChatMessage>) : SmartAiUiState
     data class Error(val message: String) : SmartAiUiState
 }
@@ -73,9 +75,9 @@ class SmartAiViewModel : ViewModel() {
             store.customers.take(40).forEach { c ->
                 sb.appendLine("- بياع: ${c.name}, الرصيد: ${c.balance}")
             }
-            sb.appendLine("عدد الموردين: ${store.suppliers.size}")
+            sb.appendLine("عدد الرعية: ${store.suppliers.size}")
             store.suppliers.take(40).forEach { sup ->
-                sb.appendLine("- مورد: ${sup.name}, الرصيد: ${sup.balance}")
+                sb.appendLine("- راعي: ${sup.name}, الرصيد: ${sup.balance}")
             }
             sb.appendLine("الصناديق المالية:")
             store.cashboxes.forEach { box ->
@@ -90,9 +92,8 @@ class SmartAiViewModel : ViewModel() {
     }
 
     private fun createModel(modelName: String, level: ThinkingLevel): GenerativeModel {
-        val summary = getStoreContextSummary()
         val systemInstruction = content {
-            text("أنت مساعد ذكاء اصطناعي خبير ومحترف لتطبيق 'الإداري الشامل للقات'. لديك ملخص كامل لبيانات المتجر والحسابات:\n\n$summary\n\nأجب المستخدم بدقة باللغة العربية، وساعده في معرفة الأرصدة، الحسابات، وإعداد الكشوفات والفواتير بدقة.")
+            text("أنت مساعد ذكاء اصطناعي خبير ومحترف لتطبيق 'الإداري الشامل للقات'. ستحصل في رسائل المستخدم على ملخص محدّث لبيانات المتجر والحسابات (البياعين، الرعية، الصناديق، والمخازن). أجب المستخدم بدقة ووضوح باللغة العربية، وساعده في معرفة الأرصدة، الحسابات، وإعداد الكشوفات والفواتير بدقة.")
         }
         return Firebase.ai.generativeModel(
             modelName = modelName,
@@ -140,51 +141,119 @@ class SmartAiViewModel : ViewModel() {
         return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallbackModel) }
     }
 
+    /**
+     * Builds a Gemini-compliant chat history: skips greeting/error messages,
+     * guarantees the first turn has role "user", strictly alternates roles,
+     * and ends with role "model" before the new user prompt is sent.
+     */
+    private fun buildSanitizedHistory(priorMessages: List<ChatMessage>) = buildList {
+        var lastRole: String? = null
+        // Skip the initial greeting message (index 0) and any error messages
+        for (msg in priorMessages.drop(1)) {
+            if (msg.isError || msg.text.isBlank()) continue
+            val role = if (msg.sender == "user") "user" else "model"
+            if (isEmpty() && role != "user") continue
+            if (role == lastRole) continue
+            add(content(role) { text(msg.text) })
+            lastRole = role
+        }
+        if (lastRole == "user" && isNotEmpty()) {
+            removeAt(lastIndex)
+        }
+    }
+
+    private fun friendlyAiError(e: Exception): String {
+        val raw = e.localizedMessage ?: e.javaClass.simpleName
+        val lower = raw.lowercase()
+        return when {
+            "app check" in lower || "403" in lower ->
+                "تعذر التحقق من صلاحية الذكاء الاصطناعي (App Check / 403). تأكد من تحديث التطبيق وإعادة التشغيل. ($raw)"
+            "quota" in lower || "429" in lower ->
+                "تم تجاوز حد الاستخدام المؤقت للذكاء الاصطناعي. حاول مرة أخرى بعد لحظات."
+            "network" in lower || "unable to resolve host" in lower || "connect" in lower ->
+                "تعذر الاتصال بالإنترنت. يرجى التحقق من الشبكة والمحاولة مرة أخرى."
+            else ->
+                "عذراً، تعذر إتمام الطلب ($raw). يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى."
+        }
+    }
+
     fun sendMessage(userPrompt: String) {
-        if (userPrompt.isBlank()) return
-        val currentList = _messages.value.toMutableList()
-        currentList.add(ChatMessage("user", userPrompt, nowLabel()))
+        val trimmed = userPrompt.trim()
+        if (trimmed.isBlank()) return
+        if (_uiState.value is SmartAiUiState.Loading || _uiState.value is SmartAiUiState.Streaming) return
+
+        val priorMessages = _messages.value
+        val currentList = priorMessages.toMutableList()
+        currentList.add(ChatMessage("user", trimmed, nowLabel()))
         _messages.value = currentList
         _uiState.value = SmartAiUiState.Loading
 
         viewModelScope.launch {
+            var streamingMsgIndex = -1
             try {
-                val history = currentList.dropLast(1).map { msg ->
-                    content(if (msg.sender == "user") "user" else "model") { text(msg.text) }
-                }
+                val history = buildSanitizedHistory(priorMessages)
+                val summary = getStoreContextSummary()
+                val enrichedPrompt = "ملخص بيانات المتجر الحالية:\n$summary\n\nسؤال المستخدم:\n$trimmed"
 
                 val replyText = runWithFallback { model ->
                     val chat = model.startChat(history = history)
                     val accumulatedText = StringBuilder()
-                    chat.sendMessageStream(userPrompt).collect { chunk ->
+                    chat.sendMessageStream(enrichedPrompt).collect { chunk ->
                         val delta = chunk.text
                         if (!delta.isNullOrEmpty()) {
                             accumulatedText.append(delta)
+                            val partial = accumulatedText.toString()
+                            _uiState.value = SmartAiUiState.Streaming(partial)
+                            val list = _messages.value.toMutableList()
+                            if (streamingMsgIndex == -1) {
+                                list.add(ChatMessage("model", partial, nowLabel()))
+                                streamingMsgIndex = list.lastIndex
+                            } else if (streamingMsgIndex in list.indices) {
+                                list[streamingMsgIndex] = list[streamingMsgIndex].copy(text = partial)
+                            }
+                            _messages.value = list
                         }
                     }
                     accumulatedText.toString()
                 }
 
-                val finalReply = if (replyText.isNotBlank()) replyText else "عذراً، لم يتم تلقي رد من نموذج الذكاء الاصطناعي."
-                val updatedList = _messages.value.toMutableList()
-                updatedList.add(ChatMessage("model", finalReply, nowLabel()))
-                _messages.value = updatedList
-                _uiState.value = SmartAiUiState.Success(updatedList)
+                if (replyText.isNotBlank()) {
+                    _uiState.value = SmartAiUiState.Success(_messages.value)
+                } else {
+                    val updatedList = _messages.value.toMutableList()
+                    if (streamingMsgIndex in updatedList.indices) {
+                        updatedList[streamingMsgIndex] = ChatMessage("model", "عذراً، لم يتم تلقي رد من نموذج الذكاء الاصطناعي.", nowLabel(), isError = true)
+                    } else {
+                        updatedList.add(ChatMessage("model", "عذراً، لم يتم تلقي رد من نموذج الذكاء الاصطناعي.", nowLabel(), isError = true))
+                    }
+                    _messages.value = updatedList
+                    _uiState.value = SmartAiUiState.Error("استجابة فارغة.")
+                }
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI request timed out", e)
                 val updatedList = _messages.value.toMutableList()
-                updatedList.add(ChatMessage("model", "انتهت مهلة الاتصال بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى.", nowLabel()))
+                val errMsg = ChatMessage("model", "انتهت مهلة الاتصال بالذكاء الاصطناعي. يرجى المحاولة مرة أخرى.", nowLabel(), isError = true)
+                if (streamingMsgIndex in updatedList.indices) {
+                    updatedList[streamingMsgIndex] = errMsg
+                } else {
+                    updatedList.add(errMsg)
+                }
                 _messages.value = updatedList
                 _uiState.value = SmartAiUiState.Error("انتهت المهلة.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "AI request failed", e)
-                val errReason = e.localizedMessage ?: e.javaClass.simpleName
+                val friendly = friendlyAiError(e)
                 val updatedList = _messages.value.toMutableList()
-                updatedList.add(ChatMessage("model", "عذراً، تعذر إتمام الطلب ($errReason). يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.", nowLabel()))
+                val errMsg = ChatMessage("model", friendly, nowLabel(), isError = true)
+                if (streamingMsgIndex in updatedList.indices) {
+                    updatedList[streamingMsgIndex] = errMsg
+                } else {
+                    updatedList.add(errMsg)
+                }
                 _messages.value = updatedList
-                _uiState.value = SmartAiUiState.Error(errReason)
+                _uiState.value = SmartAiUiState.Error(e.localizedMessage ?: e.javaClass.simpleName)
             }
         }
     }

@@ -78,7 +78,7 @@ fun SmartAiScreen(
         }
     }
 
-    LaunchedEffect(messages.size) {
+    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length) {
         if (messages.isNotEmpty()) {
             listState.animateScrollToItem(messages.size - 1)
         }
@@ -197,6 +197,16 @@ fun SmartAiScreen(
         ) {
             items(messages) { msg ->
                 val isUser = msg.sender == "user"
+                val bubbleColor = when {
+                    isUser -> MaterialTheme.colorScheme.primary
+                    msg.isError -> MaterialTheme.colorScheme.errorContainer
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                }
+                val textColor = when {
+                    isUser -> MaterialTheme.colorScheme.onPrimary
+                    msg.isError -> MaterialTheme.colorScheme.onErrorContainer
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
@@ -208,7 +218,7 @@ fun SmartAiScreen(
                             bottomStart = if (isUser) 16.dp else 4.dp,
                             bottomEnd = if (isUser) 4.dp else 16.dp
                         ),
-                        color = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        color = bubbleColor,
                         modifier = Modifier
                             .widthIn(max = 320.dp)
                             .testTag("chat_msg_${msg.sender}")
@@ -216,14 +226,14 @@ fun SmartAiScreen(
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = msg.text,
-                                color = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = textColor,
                                 fontSize = 13.5.sp,
                                 lineHeight = 20.sp
                             )
                             if (msg.time.isNotBlank()) {
                                 Text(
                                     text = msg.time,
-                                    color = (if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant).copy(alpha = 0.6f),
+                                    color = textColor.copy(alpha = 0.6f),
                                     fontSize = 10.sp,
                                     modifier = Modifier.align(Alignment.End)
                                 )
@@ -300,14 +310,16 @@ fun SmartAiScreen(
                         .weight(1f)
                         .testTag("smart_ai_input")
                 )
+                val isBusy = uiState is SmartAiUiState.Loading || uiState is SmartAiUiState.Streaming
                 Button(
                     onClick = {
                         val txt = inputMessage.trim()
-                        if (txt.isNotBlank()) {
+                        if (txt.isNotBlank() && !isBusy) {
                             inputMessage = ""
                             viewModel.sendMessage(txt)
                         }
                     },
+                    enabled = !isBusy,
                     modifier = Modifier
                         .size(50.dp)
                         .testTag("smart_ai_send_button"),

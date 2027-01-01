@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import com.example.security.SecurityManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -161,7 +162,9 @@ object StoreRepository {
         if (file.exists()) {
             try {
                 val raw = file.readText(Charsets.UTF_8)
-                val loaded = YafaceJsonCodec.decode(raw)
+                val payload = SecurityManager.decryptFromStorage(raw)
+                val loaded = YafaceJsonCodec.decode(payload.content)
+                val migratedPin = migratePlaintextPin(loaded)
                 val cleanedCashCustomer = removeDefaultCashCustomer(loaded)
                 val migratedCurrencies = migrateCashboxCurrencies(loaded)
                 val migratedDefaultCurrencies = migrateDefaultCurrencies(loaded)
@@ -173,6 +176,8 @@ object StoreRepository {
                 val migratedRoleFolders = migrateRoleSpecificFolders(loaded)
                 val migratedSellers = migrateSellerLedgers(loaded)
                 val migratedDrive = migrateDriveNamingToRyh(loaded)
+                val syncedDaily = syncDailySellerAccountsFromCustomers(loaded)
+                val syncedProfits = syncAutoProfitAccountsAndTxns(loaded, forceCreateMissing = true)
                 recomputeAllLedgers(loaded)
                 val floorCount = maxOf(
                     loaded.settings.trialVoucherCount,
@@ -182,7 +187,7 @@ object StoreRepository {
                 val migratedCounter = floorCount != loaded.settings.trialVoucherCount
                 loaded.settings.trialVoucherCount = floorCount
                 writePrefsVoucherCount(floorCount)
-                val cleaned = cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedRoleFolders || migratedSellers || migratedDrive || migratedCounter
+                val cleaned = payload.wasLegacyPlaintext || migratedPin || cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedRoleFolders || migratedSellers || migratedDrive || syncedDaily || syncedProfits || migratedCounter
                 _store.value = loaded
                 if (cleaned) saveToDisk(loaded)
             } catch (_: Exception) {
@@ -757,8 +762,25 @@ object StoreRepository {
         decoded.settings.trialVoucherCount = newUsed
         writePrefsVoucherCount(newUsed)
 
+        val beforeCustomersById = before.customers.associateBy { it.id }
+        val addedOrRenamedCustomerIds = decoded.customers
+            .filter { c ->
+                val prev = beforeCustomersById[c.id]
+                prev == null || prev.name.trim() != c.name.trim()
+            }
+            .map { it.id }
+            .toSet()
+
         applyDayExpenseShares(decoded)
         syncAllSavedSellerTransfers(decoded)
+        if (addedOrRenamedCustomerIds.isNotEmpty()) {
+            syncDailySellerAccountsFromCustomers(decoded, addedOrRenamedCustomerIds)
+        }
+        syncAutoProfitAccountsAndTxns(
+            decoded,
+            forceCreateMissing = false,
+            customerIdsForCreate = addedOrRenamedCustomerIds
+        )
         recomputeAllLedgers(decoded)
         _store.value = decoded
         saveToDisk(decoded)
@@ -770,6 +792,7 @@ object StoreRepository {
     fun importJson(raw: String): Result<Unit> = runCatching {
         val prevUsed = currentVoucherCount()
         val decoded = YafaceJsonCodec.decode(raw)
+        migratePlaintextPin(decoded)
         removeDefaultCashCustomer(decoded)
         migrateCashboxCurrencies(decoded)
         migrateDefaultCurrencies(decoded)
@@ -781,6 +804,8 @@ object StoreRepository {
         migrateRoleSpecificFolders(decoded)
         applyDayExpenseShares(decoded)
         migrateSellerLedgers(decoded)
+        syncDailySellerAccountsFromCustomers(decoded)
+        syncAutoProfitAccountsAndTxns(decoded, forceCreateMissing = true)
         recomputeAllLedgers(decoded)
         val mergedCount = maxOf(prevUsed, decoded.settings.trialVoucherCount, countExistingVouchersFloor(decoded))
         decoded.settings.trialVoucherCount = mergedCount
@@ -808,11 +833,25 @@ object StoreRepository {
         saveToDisk(seed)
     }
 
+    private fun migratePlaintextPin(s: YafaceStore): Boolean {
+        val rawPin = s.settings.appPin
+        if (rawPin.isBlank() || SecurityManager.isHashedPin(rawPin)) return false
+        s.settings.appPin = SecurityManager.hashPin(rawPin)
+        return true
+    }
+
     private fun saveToDisk(s: YafaceStore) {
         val ctx = appContext ?: return
         try {
-            val file = File(ctx.filesDir, FILE_NAME)
-            file.writeText(YafaceJsonCodec.encode(s), Charsets.UTF_8)
+            val encoded = YafaceJsonCodec.encode(s)
+            val encrypted = SecurityManager.encryptForStorage(encoded)
+            val target = File(ctx.filesDir, FILE_NAME)
+            val tmp = File(ctx.filesDir, "$FILE_NAME.tmp")
+            tmp.writeText(encrypted, Charsets.UTF_8)
+            if (!tmp.renameTo(target)) {
+                target.writeText(encrypted, Charsets.UTF_8)
+                tmp.delete()
+            }
         } catch (_: Exception) {
         }
     }
@@ -2854,7 +2893,8 @@ object StoreRepository {
         }
 
         val half = round2(kotlin.math.abs(result.diff) / 2.0)
-        if (half > 0.0 && kotlin.math.abs(result.diff) > 1e-6) {
+        // Profit is ONLY calculated and sent to p1 and p2 after recording the sale (weeklySale > 0.0)
+        if (weeklySale > 0.0 && half > 0.0 && kotlin.math.abs(result.diff) > 1e-6) {
             val isProfit = result.diff > 0.0
             val d = if (isProfit) half else 0.0
             val cr = if (isProfit) 0.0 else half
@@ -2892,6 +2932,251 @@ object StoreRepository {
                 syncSellerTransferTransactions(st, customer, grp)
             }
         }
+    }
+
+    /**
+     * Automatically copies account names from Seller Detail Accounts (st.customers)
+     * into Daily Sellers (st.dailySellerAccounts) while keeping all Daily Sellers
+     * weeks, entries, edits, and deletions completely separate.
+     */
+    private fun syncDailySellerAccountsFromCustomers(
+        s: YafaceStore,
+        onlyIds: Set<Long>? = null
+    ): Boolean {
+        var changed = false
+        for (customer in s.customers) {
+            if (onlyIds != null && customer.id !in onlyIds) continue
+            val cleanName = customer.name.trim()
+            if (cleanName.isBlank()) continue
+            val dailyId = "dsa-cus-${customer.id}"
+            val existingById = s.dailySellerAccounts.find { it.id == dailyId }
+            if (existingById != null) {
+                if (existingById.name != cleanName) {
+                    existingById.name = cleanName
+                    changed = true
+                }
+            } else if (s.dailySellerAccounts.none { it.name.trim() == cleanName }) {
+                s.dailySellerAccounts.add(DailySellerAccount(id = dailyId, name = cleanName))
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    /**
+     * Automatically creates/updates two Profit Partner accounts per customer:
+     *  - "ربح البياع لحساب: <name>" (partnerRole = "seller", mirrors p2)
+     *  - "ربح المورد: لحساب <name>" (partnerRole = "supplier", mirrors p1)
+     * Mirrors profit transactions (p1 / p2) deterministically using "SYNC-" IDs
+     * without duplicating manual PP-C / PP-P transfers or touching manual entries.
+     */
+    private fun syncAutoProfitAccountsAndTxns(
+        s: YafaceStore,
+        forceCreateMissing: Boolean = false,
+        customerIdsForCreate: Set<Long> = emptySet()
+    ): Boolean {
+        if (s.customers.isEmpty()) return false
+        var changed = false
+
+        fun ensureProfitSectionFolder(preferredId: String, targetName: String): String {
+            val normTarget = normalizeQatTypeName(targetName)
+            val existing = s.profitPartnerFolders.find {
+                it.id == preferredId || normalizeQatTypeName(it.name) == normTarget
+            }
+            if (existing != null) return existing.id
+            s.profitPartnerFolders.add(Folder(id = preferredId, name = targetName))
+            changed = true
+            return preferredId
+        }
+
+        var nextId = maxOf(
+            System.currentTimeMillis(),
+            (s.profitPartners.maxOfOrNull { it.id } ?: 0L) + 1L
+        )
+
+        data class AutoProfitSpec(
+            val controlKind: String,
+            val role: String,
+            val targetName: String,
+            val folderId: String,
+            val folderName: String
+        )
+
+        for (customer in s.customers) {
+            val cleanName = customer.name.trim()
+            if (cleanName.isBlank()) continue
+
+            val specs = listOf(
+                AutoProfitSpec(
+                    controlKind = "p2",
+                    role = "seller",
+                    targetName = "ربح البياع لحساب: $cleanName",
+                    folderId = "pp-auto-seller",
+                    folderName = "قسم البياع"
+                ),
+                AutoProfitSpec(
+                    controlKind = "p1",
+                    role = "supplier",
+                    targetName = "ربح المورد: لحساب $cleanName",
+                    folderId = "pp-auto-supplier",
+                    folderName = "قسم المورد"
+                )
+            )
+
+            for (spec in specs) {
+                val sourceTxns = customer.transactions.filter { isSellerControlTxn(it, spec.controlKind) }
+                var partner = s.profitPartners.find {
+                    it.sourceCustomerId == customer.id && it.sourceControlKind == spec.controlKind
+                }
+                if (partner == null) {
+                    val matchedExisting = s.profitPartners.find {
+                        it.sourceCustomerId == 0L &&
+                            it.partnerRole == spec.role &&
+                            it.name.trim() == spec.targetName
+                    }
+                    if (matchedExisting != null) {
+                        matchedExisting.sourceCustomerId = customer.id
+                        matchedExisting.sourceControlKind = spec.controlKind
+                        partner = matchedExisting
+                        changed = true
+                    }
+                }
+                if (partner == null) {
+                    if (!forceCreateMissing && customer.id !in customerIdsForCreate && sourceTxns.isEmpty()) {
+                        continue
+                    }
+                    val folderId = ensureProfitSectionFolder(spec.folderId, spec.folderName)
+                    val created = Account(
+                        id = nextId++,
+                        name = spec.targetName,
+                        phone = customer.phone,
+                        folderId = folderId,
+                        partnerRole = spec.role,
+                        sourceCustomerId = customer.id,
+                        sourceControlKind = spec.controlKind
+                    )
+                    s.profitPartners.add(created)
+                    partner = created
+                    changed = true
+                } else {
+                    if (partner.name != spec.targetName) {
+                        partner.name = spec.targetName
+                        changed = true
+                    }
+                    if (partner.partnerRole != spec.role) {
+                        partner.partnerRole = spec.role
+                        changed = true
+                    }
+                    if (partner.phone.isBlank() && customer.phone.isNotBlank()) {
+                        partner.phone = customer.phone
+                        changed = true
+                    }
+                    if (partner.folderId.isBlank() || s.profitPartnerFolders.none { it.id == partner.folderId }) {
+                        partner.folderId = ensureProfitSectionFolder(spec.folderId, spec.folderName)
+                        changed = true
+                    }
+                }
+
+                val prefix = "SYNC-${spec.controlKind.uppercase()}-${customer.id}-"
+                val prevSyncNet = round2(
+                    partner.transactions.filter { it.id.startsWith(prefix) }.sumOf { it.debit - it.credit }
+                )
+                val activeSyncIds = mutableSetOf<String>()
+
+                for (t in sourceTxns) {
+                    if (t.groupId.isNotBlank()) {
+                        val transfer = customer.transfers[t.groupId]
+                        val sale = transfer?.weeklySale ?: 0.0
+                        if (sale <= 0.0) {
+                            // Do not mirror profit transactions to profit partners until sale is recorded
+                            continue
+                        }
+                    }
+                    if (t.id.startsWith("PP-C-")) {
+                        val tsSuffix = t.id.removePrefix("PP-C-")
+                        if (partner.transactions.any { it.id == "PP-P-$tsSuffix" }) {
+                            continue
+                        }
+                    }
+                    val syncId = "$prefix${t.id}"
+                    activeSyncIds.add(syncId)
+                    val targetType = if (spec.controlKind == "p1") {
+                        "أرباح المورد (${t.type})"
+                    } else {
+                        "أرباح البياع (${t.type})"
+                    }
+                    val targetRef = "من تفصيل البياعين — $cleanName" +
+                        if (t.ref.isNotBlank()) " (${t.ref})" else ""
+
+                    val existing = partner.transactions.find { it.id == syncId }
+                    if (existing != null) {
+                        if (existing.date != t.date ||
+                            existing.type != targetType ||
+                            existing.note != t.note ||
+                            kotlin.math.abs(existing.debit - t.debit) > 1e-6 ||
+                            kotlin.math.abs(existing.credit - t.credit) > 1e-6 ||
+                            existing.ref != targetRef ||
+                            existing.receipt != t.receipt ||
+                            existing.currency != t.currency ||
+                            existing.units != t.units ||
+                            existing.rate != t.rate ||
+                            existing.groupId != t.groupId ||
+                            existing.kind != spec.controlKind
+                        ) {
+                            existing.date = t.date
+                            existing.type = targetType
+                            existing.note = t.note
+                            existing.debit = t.debit
+                            existing.credit = t.credit
+                            existing.ref = targetRef
+                            existing.receipt = t.receipt
+                            existing.currency = t.currency
+                            existing.units = t.units
+                            existing.rate = t.rate
+                            existing.groupId = t.groupId
+                            existing.kind = spec.controlKind
+                            changed = true
+                        }
+                    } else {
+                        partner.transactions.add(
+                            AccountTxn(
+                                id = syncId,
+                                date = t.date,
+                                type = targetType,
+                                note = t.note,
+                                debit = t.debit,
+                                credit = t.credit,
+                                balance = 0.0,
+                                ref = targetRef,
+                                groupId = t.groupId,
+                                kind = spec.controlKind,
+                                receipt = t.receipt,
+                                currency = t.currency,
+                                units = t.units,
+                                rate = t.rate
+                            )
+                        )
+                        changed = true
+                    }
+                }
+
+                val removedStale = partner.transactions.removeAll {
+                    it.id.startsWith(prefix) && it.id !in activeSyncIds
+                }
+                if (removedStale) changed = true
+
+                val newSyncNet = round2(
+                    partner.transactions.filter { it.id.startsWith(prefix) }.sumOf { it.debit - it.credit }
+                )
+                val deltaSync = round2(newSyncNet - prevSyncNet)
+                if (kotlin.math.abs(deltaSync) > 1e-6) {
+                    partner.balance = round2(partner.balance + deltaSync)
+                    changed = true
+                }
+                recomputeLedger(partner)
+            }
+        }
+        return changed
     }
 
     private fun migrateSellerLedgers(st: YafaceStore): Boolean {

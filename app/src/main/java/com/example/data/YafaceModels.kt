@@ -466,7 +466,9 @@ data class Account(
     var transfers: MutableMap<String, BranchTransfer> = mutableMapOf(),
     var dayInvoices: MutableList<DayInvoice> = mutableListOf(),
     var postedBranch: MutableMap<String, Boolean> = mutableMapOf(),
-    var partnerRole: String = "" // For profitPartner accounts: "supplier" (مورد) or "seller" (بياع)
+    var partnerRole: String = "", // For profitPartner accounts: "supplier" (مورد) or "seller" (بياع)
+    var sourceCustomerId: Long = 0L, // Links auto-synced profitPartner account to a customer
+    var sourceControlKind: String = "" // "p2" (seller profit) or "p1" (supplier profit)
 )
 
 data class RentAllocation(

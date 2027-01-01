@@ -17,6 +17,7 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.example.data.StoreRepository
@@ -59,9 +60,21 @@ object AndroidActions {
     }
 
     fun openUrl(context: Context, url: String) {
-        val normalized = if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) {
+            StoreRepository.showToast("رابط غير صالح")
+            return
+        }
+        val hasScheme = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:").containsMatchIn(trimmed)
+        val candidate = if (hasScheme) trimmed else "https://$trimmed"
+        val parsed = runCatching { Uri.parse(candidate) }.getOrNull()
+        val scheme = parsed?.scheme?.lowercase()
+        if (parsed == null || (scheme != "https" && scheme != "http") || parsed.host.isNullOrBlank()) {
+            StoreRepository.showToast("تم حظر رابط غير آمن")
+            return
+        }
         runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+            context.startActivity(Intent(Intent.ACTION_VIEW, parsed))
         }.onFailure {
             StoreRepository.showToast("تعذر فتح الرابط")
         }
@@ -106,6 +119,11 @@ object AndroidActions {
                     settings.allowContentAccess = false
                     settings.defaultTextEncodingName = "utf-8"
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+                        @Deprecated("Deprecated in Java")
+                        override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean = true
+
                         override fun onPageFinished(view: WebView?, url: String?) {
                             val wv = view ?: return
                             runCatching {

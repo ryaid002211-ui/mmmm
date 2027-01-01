@@ -866,6 +866,28 @@ fun AccountsScreen(
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
+                                                    if (kind == "profitPartner" && (acc.partnerRole == "seller" || acc.partnerRole == "supplier")) {
+                                                        val isSellerRole = acc.partnerRole == "seller"
+                                                        val isAutoSynced = acc.sourceCustomerId != 0L
+                                                        val badgeLabel = buildString {
+                                                            append(if (isSellerRole) "ربح البياع" else "ربح المورد")
+                                                            if (isAutoSynced) append(" • تلقائي")
+                                                        }
+                                                        val badgeColor = if (isSellerRole) MaterialTheme.colorScheme.primary else Color(0xFFB45309)
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = badgeColor.copy(alpha = 0.12f),
+                                                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = badgeLabel,
+                                                                fontSize = 10.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = badgeColor,
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     Text(
                                                         text = "سقف المديونية: ${StoreRepository.fmt(acc.creditLimit)}" +
                                                             if (acc.phone.isNotBlank()) "  •  ${acc.phone}" else "",

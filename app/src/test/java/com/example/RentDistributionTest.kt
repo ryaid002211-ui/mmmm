@@ -181,14 +181,14 @@ class RentDistributionTest {
         assertEquals(150.0, ro.balance, 0.001)
         val txn = ro.transactions.last()
         assertEquals("2026-12-07", txn.date)
-        assertEquals("خرج القهوه جديد", txn.type)
+        assertEquals("القهوه ← مكان بيع", txn.type)
         assertEquals("dg-1", txn.groupId)
         assertEquals("ship", txn.field)
         assertEquals(3, txn.allocations.size)
         assertEquals(100.0, txn.allocations.sumOf { it.amount }, 0.0001)
-        assertTrue(txn.note.contains("مجموعة ديسمبر"))
-        assertTrue(txn.note.contains("من 01/12/2026 إلى 07/12/2026"))
-        assertTrue(txn.note.contains("عند محمد"))
+        assertTrue(txn.note.contains("القهوه مكان البياع"))
+        assertTrue(txn.note.contains("01/12/2026"))
+        assertTrue(txn.note.contains("07/12/2026"))
 
         // Verify JSON codec round-trip preserves allocations
         val decoded = YafaceJsonCodec.decode(YafaceJsonCodec.encode(st))

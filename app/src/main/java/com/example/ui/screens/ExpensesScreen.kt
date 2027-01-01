@@ -83,13 +83,6 @@ fun ExpenseInvoiceScreen(onBack: () -> Unit) {
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                VoucherDatePickerField(
-                    label = "تاريخ الفاتورة",
-                    dateIso = date,
-                    onDateSelected = { date = it },
-                    useCreamStyle = false,
-                    testTag = "expense_invoice_date"
-                )
                 DayGroupAndDaySelector(store.dayGroups, store.warehouses, currentDayId, { selectedDayId = it })
                 HorizontalDivider()
 
@@ -337,6 +330,14 @@ fun ExpenseInvoiceScreen(onBack: () -> Unit) {
                         }
                     }
                 }
+                HorizontalDivider()
+                VoucherDatePickerField(
+                    label = "تاريخ الفاتورة",
+                    dateIso = date,
+                    onDateSelected = { date = it },
+                    useCreamStyle = false,
+                    testTag = "expense_invoice_date"
+                )
             }
         }
     }

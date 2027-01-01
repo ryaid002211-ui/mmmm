@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.*
+import com.example.security.SecurityManager
 import com.example.ui.AndroidActions
 import com.example.ui.YafaceDropdown
 import com.example.ui.theme.*
@@ -420,7 +421,7 @@ fun SettingsSubPageScreen(
                                     }
                                 }
                                 Text(
-                                    text = "تُفعَّل تلقائياً لكل من:\n• الشرائ من الرعيه\n• تقسيم الخرج قديم\n• موزع القات\n• تقسيم خرج الاجارات جديد\n• الاسابيع\n• فواتير المصروفات",
+                                    text = "تُفعَّل تلقائياً لكل من:\n• الشرائ من الرعيه\n• تقسيم الخرج قديم\n• موزع القات\n• الاسابيع\n• فواتير المصروفات",
                                     fontSize = 12.sp,
                                     lineHeight = 18.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -467,6 +468,20 @@ fun SettingsSubPageScreen(
                                     Text("الصرافين شمال", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                     Text(
                                         text = "يمني قديم (تلقائي)",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("تقسيم الخرج الاجارات جديد", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text(
+                                        text = "يمني جديد (تلقائي)",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.primary
@@ -1874,7 +1889,7 @@ fun SettingsSubPageScreen(
                         Text("🔒 قفل التطبيق", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
                         SettingsNote("يتم حفظ إعدادات القفل تلقائياً؛ وعند تطابق الرمز (4 أرقام أو أكثر) يُحفظ فوراً.")
                         SettingsSwitchRow("تفعيل قفل التطبيق", s.appLockEnabled) { v ->
-                            if (v && s.appPin.length < 4 && !pinMatches) {
+                            if (v && !SecurityManager.isValidStoredPin(s.appPin) && !pinMatches) {
                                 StoreRepository.showToast("أدخل رمز قفل (4 أرقام على الأقل) وطابقه أولاً")
                             } else {
                                 StoreRepository.update { it.settings.appLockEnabled = v }
@@ -1889,8 +1904,9 @@ fun SettingsSubPageScreen(
                                 val clean = raw.toEnglishDigits()
                                 pin = clean
                                 if (clean.length >= 4 && clean == pinConfirm) {
-                                    StoreRepository.update { it.settings.appPin = clean }
-                                    StoreRepository.showToast("تم حفظ رمز القفل تلقائياً")
+                                    val hashed = SecurityManager.hashPin(clean)
+                                    StoreRepository.update { it.settings.appPin = hashed }
+                                    StoreRepository.showToast("تم حفظ رمز القفل مشفّراً تلقائياً")
                                 }
                             },
                             label = { Text("رمز القفل (4 أرقام أو أكثر)") },
@@ -1904,8 +1920,9 @@ fun SettingsSubPageScreen(
                                 val clean = raw.toEnglishDigits()
                                 pinConfirm = clean
                                 if (pin.length >= 4 && pin == clean) {
-                                    StoreRepository.update { it.settings.appPin = pin }
-                                    StoreRepository.showToast("تم حفظ رمز القفل تلقائياً")
+                                    val hashed = SecurityManager.hashPin(pin)
+                                    StoreRepository.update { it.settings.appPin = hashed }
+                                    StoreRepository.showToast("تم حفظ رمز القفل مشفّراً تلقائياً")
                                 }
                             },
                             label = { Text("تأكيد الرمز") },
@@ -2091,6 +2108,7 @@ fun SettingsSubPageScreen(
                         SettingsRowText("الاسم", "الإداري الشامل برو")
                         SettingsRowText("الوصف", "إدارة التحويلات للقات شمال وجنوب")
                         SettingsRowText("نوع التطبيق", "تطبيق أندرويد أصلي (Jetpack Compose)")
+                        SettingsRowText("الإصدار", "15.0.3")
                         SettingsNote("تُحفظ جميع البيانات محلياً على الجهاز.")
                     }
                 }

@@ -219,6 +219,14 @@ class AccountingRulesTest {
         assertEquals(50_000.0, StoreRepository.sellerControlBalance(afterClear, "sales"), 0.001)
         assertEquals(0.0, StoreRepository.sellerControlBalance(afterClear, "p1"), 0.001)
         assertEquals(0.0, StoreRepository.sellerControlBalance(afterClear, "p2"), 0.001)
+
+        // 6. Verify profits are NOT sent to p1 or p2 if sale is not registered (weeklySale = 0)
+        StoreRepository.saveSellerTransferInputs(100L, "W1", 100.0, 140.0, 5_000.0, 5_000.0, 0.0)
+        val afterZeroSale = StoreRepository.store.value.customers.first { it.id == 100L }
+        assertEquals(0.0, StoreRepository.sellerControlBalance(afterZeroSale, "p1"), 0.001)
+        assertEquals(0.0, StoreRepository.sellerControlBalance(afterZeroSale, "p2"), 0.001)
+        assertEquals(0, afterZeroSale.transactions.count { StoreRepository.isSellerControlTxn(it, "p1") })
+        assertEquals(0, afterZeroSale.transactions.count { StoreRepository.isSellerControlTxn(it, "p2") })
     }
 
     @Test

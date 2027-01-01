@@ -275,7 +275,12 @@ fun SellerTransferRedesign(
                     weeklySale = weeklySale
                 )
                 isEditing = false
-                StoreRepository.showToast("تم حفظ جدول تحويل الشراء وإرسال المبيعات والأرباح")
+                val toastMsg = if (weeklySale > 0.0) {
+                    "تم حفظ جدول تحويل الشراء وإرسال المبيعات والأرباح"
+                } else {
+                    "تم حفظ جدول تحويل الشراء (سيتم إرسال الأرباح بعد تسجيل بيع الأسبوع)"
+                }
+                StoreRepository.showToast(toastMsg)
             }
             TransferActionBtn("✏️ تعديل", TransferBtnOrange, Modifier.weight(1f)) {
                 isEditing = true

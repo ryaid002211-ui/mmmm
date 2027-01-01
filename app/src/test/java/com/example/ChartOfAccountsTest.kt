@@ -73,10 +73,10 @@ class ChartOfAccountsTest {
         assertEquals(250.0, snap.newAccountsSummary.onYou, 0.001)
         assertEquals(450.0, snap.newAccountsSummary.net, 0.001)
 
-        // Verify الحسابات قديم: forYou=200 (200 sup), onYou=550 (500 sup + 50 fx), net=-350
+        // Verify الحسابات قديم: forYou=200 (200 sup), onYou=500 (500 sup), net=-300
         assertEquals(200.0, snap.oldAccountsSummary.forYou, 0.001)
-        assertEquals(550.0, snap.oldAccountsSummary.onYou, 0.001)
-        assertEquals(-350.0, snap.oldAccountsSummary.net, 0.001)
+        assertEquals(500.0, snap.oldAccountsSummary.onYou, 0.001)
+        assertEquals(-300.0, snap.oldAccountsSummary.net, 0.001)
 
         // Verify الصناديق في الجنوب — جديد
         assertEquals(2500.0, snap.southCashboxesSummary.currencies.first { it.code == "ي.ج" }.amount, 0.001)

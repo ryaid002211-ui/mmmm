@@ -5,6 +5,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.example.licensing.findActivity
+import com.example.security.SecurityManager
 import com.example.ui.AndroidActions
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -117,6 +119,7 @@ private val FOCUS_HEADER_PAGES = setOf(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        com.example.util.configureAppCheck(this, intent)
         java.util.Locale.setDefault(java.util.Locale.Category.FORMAT, java.util.Locale.US)
         StoreRepository.init(applicationContext)
         enableEdgeToEdge()
@@ -229,8 +232,27 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun AppLockGate(expectedPin: String, onUnlocked: () -> Unit) {
+    val context = LocalContext.current
     var input by remember { mutableStateOf("") }
     var error by remember { mutableStateOf(false) }
+    var failedAttempts by remember { mutableIntStateOf(0) }
+    var lockoutSecondsLeft by remember { mutableIntStateOf(0) }
+
+    // Prevent screenshots and recents thumbnails while the lock gate is visible
+    DisposableEffect(context) {
+        val window = context.findActivity()?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
+    LaunchedEffect(lockoutSecondsLeft) {
+        if (lockoutSecondsLeft > 0) {
+            delay(1000)
+            lockoutSecondsLeft -= 1
+        }
+    }
 
     Box(
         modifier = Modifier
@@ -260,17 +282,43 @@ private fun AppLockGate(expectedPin: String, onUnlocked: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     label = { Text("رمز القفل") },
                     isError = error,
+                    enabled = lockoutSecondsLeft == 0,
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("app_lock_pin_input")
                 )
-                if (error) {
-                    Text("رمز القفل غير صحيح", color = RedDanger, fontSize = 12.sp)
+                if (lockoutSecondsLeft > 0) {
+                    Text(
+                        "محاولات خاطئة متكررة — انتظر $lockoutSecondsLeft ثانية",
+                        color = RedDanger,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else if (error) {
+                    val remaining = (5 - failedAttempts).coerceAtLeast(0)
+                    Text(
+                        "رمز القفل غير صحيح (المتبقي قبل الإيقاف المؤقت: $remaining)",
+                        color = RedDanger,
+                        fontSize = 12.sp
+                    )
                 }
                 Button(
                     onClick = {
-                        if (input == expectedPin) onUnlocked() else error = true
+                        if (lockoutSecondsLeft > 0) return@Button
+                        if (SecurityManager.verifyPin(input, expectedPin)) {
+                            failedAttempts = 0
+                            onUnlocked()
+                        } else {
+                            error = true
+                            input = ""
+                            failedAttempts += 1
+                            if (failedAttempts >= 5) {
+                                lockoutSecondsLeft = 30
+                                failedAttempts = 0
+                            }
+                        }
                     },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                    enabled = lockoutSecondsLeft == 0,
+                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("app_lock_submit_button")
                 ) {
                     Text("دخول", fontWeight = FontWeight.Bold)
                 }
