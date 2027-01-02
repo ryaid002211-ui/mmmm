@@ -67,7 +67,7 @@ class AccountingRulesTest {
         assertEquals(750.0, StoreRepository.sellerControlBalance(sellerAfterBranch, "p1"), 0.001)
         assertEquals(750.0, StoreRepository.sellerControlBalance(sellerAfterBranch, "p2"), 0.001)
 
-        // 1b. Seller <-> Cashbox remittance (base currency) -> seller لكم (+), cashbox عليكم (-)
+        // 1b. Seller -> Cashbox remittance (base currency) -> seller لكم (+), cashbox له (+)
         assertNull(
             StoreRepository.saveRemit(
                 kind = "customer",
@@ -75,8 +75,8 @@ class AccountingRulesTest {
                 accountId = 10L,
                 boxId = 1L,
                 date = "2026-01-08",
-                sender = "صندوق",
-                receiver = "بياع",
+                sender = "بياع",
+                receiver = "صرافة",
                 ref = "R1",
                 dest = "صنعاء",
                 lines = listOf(RemitLineInput(northBase, 1000.0, 1.0))
@@ -87,9 +87,11 @@ class AccountingRulesTest {
         assertEquals(1000.0, sellerAfterRemit.transactions.last().debit, 0.001)
         assertEquals(0.0, sellerAfterRemit.transactions.last().credit, 0.001)
         assertEquals("sales", sellerAfterRemit.transactions.last().kind)
-        assertEquals(-1000.0, StoreRepository.store.value.cash.last().amount, 0.001)
+        val lastBaseCash = StoreRepository.store.value.cash.last()
+        assertEquals(1000.0, lastBaseCash.amount, 0.001)
+        assertEquals("حوالة من بياع", lastBaseCash.type)
 
-        // 1c. Seller <-> Cashbox remittance (FX overdraft on empty box) -> seller لكم (+), cashbox عليكم (-)
+        // 1c. Seller -> Cashbox remittance (FX) -> seller لكم (+), cashbox له (+)
         assertNull(
             StoreRepository.saveRemit(
                 kind = "customer",
@@ -97,8 +99,8 @@ class AccountingRulesTest {
                 accountId = 10L,
                 boxId = 1L,
                 date = "2026-01-09",
-                sender = "صندوق",
-                receiver = "بياع",
+                sender = "بياع",
+                receiver = "صرافة",
                 ref = "R2",
                 dest = "صنعاء",
                 lines = listOf(RemitLineInput(fx, 10.0, 150.0))
@@ -107,8 +109,9 @@ class AccountingRulesTest {
         val sellerAfterFx = StoreRepository.store.value.customers.first { it.id == 10L }
         assertEquals(1000.0, sellerAfterFx.balance, 0.001)
         val lastFxCash = StoreRepository.store.value.cash.last()
-        assertEquals(-1500.0, lastFxCash.amount, 0.001)
-        assertEquals(-10.0, lastFxCash.units ?: 0.0, 0.001)
+        assertEquals(1500.0, lastFxCash.amount, 0.001)
+        assertEquals(10.0, lastFxCash.units ?: 0.0, 0.001)
+        assertEquals("حوالة من بياع", lastFxCash.type)
 
         // 2. Supplier remit from cashbox -> supplier عليكم (-), cashbox عليكم (-)
         val cashBeforeSup = StoreRepository.store.value.cash.size
@@ -182,7 +185,7 @@ class AccountingRulesTest {
         assertEquals(10_000.0, StoreRepository.sellerControlBalance(afterProfitSave, "p1"), 0.001)
         assertEquals(10_000.0, StoreRepository.sellerControlBalance(afterProfitSave, "p2"), 0.001)
 
-        // 3. Remit 50,000 from cashbox (لكم) -> main balance and sales cumulative become -120,000
+        // 3. Remit 50,000 from seller to cashbox (لكم in seller, له in cashbox) -> main balance becomes -120,000
         assertNull(
             StoreRepository.saveRemit(
                 kind = "customer",
@@ -190,8 +193,8 @@ class AccountingRulesTest {
                 accountId = 100L,
                 boxId = 1L,
                 date = "2026-02-08",
-                sender = "صندوق",
-                receiver = "بياع",
+                sender = "بياع",
+                receiver = "صندوق",
                 ref = "RM1",
                 dest = "شحن",
                 lines = listOf(RemitLineInput("يمني قديم", 50_000.0, 1.0))
@@ -200,6 +203,7 @@ class AccountingRulesTest {
         val afterRemit = StoreRepository.store.value.customers.first { it.id == 100L }
         assertEquals(-120_000.0, afterRemit.balance, 0.001)
         assertEquals(-120_000.0, StoreRepository.sellerControlBalance(afterRemit, "sales"), 0.001)
+        assertEquals(50_000.0, StoreRepository.store.value.cash.last().amount, 0.001)
 
         // 4. Edit transfer to a loss: sale = 130,000 -> diff = -20,000 (no duplicate entries)
         StoreRepository.saveSellerTransferInputs(100L, "W1", 100.0, 140.0, 5_000.0, 5_000.0, 130_000.0)
@@ -341,6 +345,84 @@ class AccountingRulesTest {
         assertEquals(1_000.0 / 3.0, tripleRow.expensePerPhysicalUnit, 0.001)
         assertEquals(3_000.0, tripleRow.totalExpenseShare, 0.001)
     }
+
+    @Test
+    fun `legacy seller cashbox receipts migrate from negative to positive without touching payouts`() {
+        val store = YafaceStore(
+            cash = mutableListOf(
+                CashTransaction(date = "2026-01-01", type = "حوالة إلى بياع", ref = "حوالة من أحمد", amount = -5000.0, boxId = 1L, currency = "يمني جديد"),
+                CashTransaction(date = "2026-01-02", type = "حوالة إلى بياع", ref = "حوالة إلى بياع علي - دفعة", amount = -1500.0, boxId = 1L, currency = "ريال سعودي", units = -10.0, rate = 150.0, cost = 1500.0),
+                CashTransaction(date = "2026-01-03", type = "تحويل من عميل: خالد", ref = "حوالة إلى خالد", amount = -3000.0, boxId = 1L, currency = "يمني جديد"),
+                CashTransaction(date = "2026-01-04", type = "تحويل من عميل: سالم", ref = "حوالة إلى سالم", amount = -700.0, boxId = 1L, currency = "ريال سعودي", units = -5.0, rate = 140.0, cost = 700.0),
+                CashTransaction(date = "2026-01-05", type = "صرف", ref = "حوالة إلى مورد محمد", amount = -2000.0, boxId = 1L, currency = "يمني قديم"),
+                CashTransaction(date = "2026-01-06", type = "عمولة حوالة", ref = "حوالة إلى بياع أحمد", amount = -50.0, boxId = 1L, currency = "يمني جديد")
+            )
+        )
+
+        val changed = StoreRepository.migrateSellerCashReceiptsToPositive(store)
+        assertTrue(changed)
+
+        // Legacy saveRemit base & FX entries become positive (له) with updated type
+        assertEquals("حوالة من بياع", store.cash[0].type)
+        assertEquals(5000.0, store.cash[0].amount, 0.001)
+        assertEquals("حوالة من أحمد", store.cash[0].ref)
+
+        assertEquals("حوالة من بياع", store.cash[1].type)
+        assertEquals(1500.0, store.cash[1].amount, 0.001)
+        assertEquals(10.0, store.cash[1].units ?: 0.0, 0.001)
+        assertEquals("حوالة من بياع علي - دفعة", store.cash[1].ref)
+
+        // Legacy TransferBetweenScreen customer->box base & FX entries become positive (له)
+        assertEquals(3000.0, store.cash[2].amount, 0.001)
+        assertEquals("حوالة من خالد", store.cash[2].ref)
+
+        assertEquals(700.0, store.cash[3].amount, 0.001)
+        assertEquals(5.0, store.cash[3].units ?: 0.0, 0.001)
+        assertEquals("حوالة من سالم", store.cash[3].ref)
+
+        // Supplier payout and commission fee remain negative
+        assertEquals(-2000.0, store.cash[4].amount, 0.001)
+        assertEquals(-50.0, store.cash[5].amount, 0.001)
+
+        // Second run is strictly idempotent
+        assertEquals(false, StoreRepository.migrateSellerCashReceiptsToPositive(store))
+    }
+
+    @Test
+    fun `importJson reverts legacy sellerSalesInverted flag and migrates old cash receipts`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        StoreRepository.init(context)
+
+        val broken = YafaceStore(
+            settings = StoreSettings(sellerSalesInverted = true),
+            cashboxes = mutableListOf(Cashbox(1L, "صندوق جنوب", 0.0, "south")),
+            customers = mutableListOf(
+                Account(
+                    id = 50L,
+                    name = "بياع اختبار",
+                    balance = 4000.0,
+                    folderId = "c1",
+                    transactions = mutableListOf(
+                        AccountTxn(id = "V1", date = "2026-01-01", type = "حوالة من الصندوق", note = "دفعة", debit = 0.0, credit = 4000.0, balance = -4000.0, kind = "sales")
+                    )
+                )
+            ),
+            cash = mutableListOf(
+                CashTransaction(date = "2026-01-01", type = "حوالة إلى بياع", ref = "حوالة من بياع اختبار", amount = -4000.0, boxId = 1L, currency = "يمني جديد")
+            )
+        )
+
+        val res = StoreRepository.importJson(YafaceJsonCodec.encode(broken))
+        assertTrue(res.isSuccess)
+
+        val s = StoreRepository.store.value
+        assertEquals(false, s.settings.sellerSalesInverted)
+        val c = s.customers.first { it.id == 50L }
+        assertEquals(4000.0, c.balance, 0.001)
+        assertEquals(4000.0, c.transactions.first().debit, 0.001)
+        assertEquals(0.0, c.transactions.first().credit, 0.001)
+        val cashTxn = s.cash.first()
+        assertEquals("حوالة من بياع", cashTxn.type)
+        assertEquals(4000.0, cashTxn.amount, 0.001)
+    }
 }
-
-

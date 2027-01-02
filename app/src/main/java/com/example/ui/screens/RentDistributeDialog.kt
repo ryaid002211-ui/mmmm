@@ -64,6 +64,14 @@ fun RentDistributeScreen(
         mutableStateOf(emptySet<Long>())
     }
 
+    val rentCur = remember(store.settings.rentCurrency, store.currencies) {
+        StoreRepository.accountKindCurrency(store, "rentOwner").ifBlank { "يمني جديد" }
+    }
+    val rentCurLabel = remember(rentCur, store.currencies) {
+        StoreRepository.currencyLabel(rentCur, store.currencies)
+    }
+    val rentMoney: (Double) -> String = { v -> StoreRepository.fmtAmount(v, rentCur) }
+
     val totalValue = totalStr.toDoubleOrNull() ?: 0.0
     val previewRows = remember(store, selectedGroup?.id, totalValue, selectedIds) {
         val g = selectedGroup ?: return@remember emptyList()
@@ -205,7 +213,7 @@ fun RentDistributeScreen(
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = StoreRepository.purchaseMoney(store, existingTotalForGroup),
+                                    text = rentMoney(existingTotalForGroup),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = MaterialTheme.colorScheme.primary
@@ -241,6 +249,14 @@ fun RentDistributeScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 },
+                                suffix = {
+                                    Text(
+                                        text = rentCurLabel,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 shape = RoundedCornerShape(10.dp),
@@ -261,6 +277,14 @@ fun RentDistributeScreen(
                             value = totalStr,
                             onValueChange = { totalStr = it.toEnglishDigits() },
                             label = { Text("المبلغ الكلي للخرج *") },
+                            suffix = {
+                                Text(
+                                    text = rentCurLabel,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
                             shape = RoundedCornerShape(10.dp),
@@ -305,7 +329,12 @@ fun RentDistributeScreen(
                         FolderSelectorField(
                             folders = orderedFolders,
                             selectedFolderId = selectedFolderId,
-                            onFolderSelected = { selectedFolderId = it },
+                            onFolderSelected = { newFolderId ->
+                                if (newFolderId != selectedFolderId) {
+                                    selectedFolderId = newFolderId
+                                    selectedIds = emptySet()
+                                }
+                            },
                             testTag = "rent_folder_filter_picker"
                         )
                     }
@@ -526,7 +555,7 @@ fun RentDistributeScreen(
                                             modifier = Modifier.weight(0.8f)
                                         )
                                         Text(
-                                            text = StoreRepository.purchaseMoney(store, row.amount),
+                                            text = rentMoney(row.amount),
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             textAlign = TextAlign.End,
@@ -560,7 +589,7 @@ fun RentDistributeScreen(
                                         modifier = Modifier.weight(0.8f)
                                     )
                                     Text(
-                                        text = StoreRepository.purchaseMoney(store, sumAmount),
+                                        text = rentMoney(sumAmount),
                                         fontWeight = FontWeight.ExtraBold,
                                         fontSize = 13.sp,
                                         textAlign = TextAlign.End,

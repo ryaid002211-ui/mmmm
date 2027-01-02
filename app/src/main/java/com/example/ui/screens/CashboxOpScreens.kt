@@ -1021,8 +1021,8 @@ fun TransferBetweenScreen(
             }
             if (t.kind == "box") {
                 val bBase = StoreRepository.boxBase(st, t.id)
-                val isReceipt = f.kind != "customer"
-                val boxAmt = if (isReceipt) baseAmt else -baseAmt
+                val isReceipt = true
+                val boxAmt = baseAmt
                 val isForeign = !StoreRepository.matchesCashCurrency(selectedCur.name, bBase, st.currencies) &&
                     (kotlin.math.abs(rate - 1.0) > 1e-6 || (StoreRepository.canonicalCurrencyKey(selectedCur.name) !in setOf("yer_old", "yer_new")))
                 val refText = StoreRepository.formatCashVoucherRef(
@@ -1042,7 +1042,7 @@ fun TransferBetweenScreen(
                             amount = boxAmt,
                             boxId = t.id,
                             currency = selectedCur.name,
-                            units = if (isReceipt) amt else -amt,
+                            units = amt,
                             rate = rate,
                             cost = baseAmt,
                             vid = vid
@@ -1054,7 +1054,7 @@ fun TransferBetweenScreen(
                             date = dateIso,
                             type = "تحويل من ${f.label}",
                             ref = refText,
-                            amount = if (isReceipt) amt else -amt,
+                            amount = amt,
                             boxId = t.id,
                             currency = selectedCur.name,
                             vid = vid

@@ -911,6 +911,7 @@ object YafaceJsonCodec {
         put("defaultCurrenciesSeeded", s.defaultCurrenciesSeeded)
         put("defaultQatTypesSeeded", s.defaultQatTypesSeeded)
         put("defaultQatItemNamesSeeded", s.defaultQatItemNamesSeeded)
+        put("sellerSalesInverted", s.sellerSalesInverted)
         put("hiddenQatTypes", JSONArray().apply {
             s.hiddenQatTypes.forEach { put(it) }
         })
@@ -1024,6 +1025,7 @@ object YafaceJsonCodec {
         defaultCurrenciesSeeded = o.optBoolean("defaultCurrenciesSeeded", false),
         defaultQatTypesSeeded = o.optBoolean("defaultQatTypesSeeded", false),
         defaultQatItemNamesSeeded = o.optBoolean("defaultQatItemNamesSeeded", false),
+        sellerSalesInverted = o.optBoolean("sellerSalesInverted", false),
         hiddenQatTypes = mutableListOf<String>().apply {
             val arr = o.optJSONArray("hiddenQatTypes")
             if (arr != null) {

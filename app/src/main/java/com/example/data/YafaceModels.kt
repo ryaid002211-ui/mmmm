@@ -197,6 +197,7 @@ data class StoreSettings(
     var defaultCurrenciesSeeded: Boolean = false,
     var defaultQatTypesSeeded: Boolean = false,
     var defaultQatItemNamesSeeded: Boolean = false,
+    var sellerSalesInverted: Boolean = false,
     var hiddenQatTypes: MutableList<String> = mutableListOf(),
     var defaultCustomerCurrencyNewMigrated: Boolean = false,
     var readexDefaultMigrated: Boolean = false,

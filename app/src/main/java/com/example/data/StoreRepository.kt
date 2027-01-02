@@ -174,7 +174,9 @@ object StoreRepository {
                 val removedMainAccounts = removeAutoSeededMainAccounts(loaded)
                 val migratedFolders = migrateDefaultFolders(loaded)
                 val migratedRoleFolders = migrateRoleSpecificFolders(loaded)
+                val revertedSalesInversion = migrateRevertSellerSalesInversion(loaded)
                 val migratedSellers = migrateSellerLedgers(loaded)
+                val migratedSellerCash = migrateSellerCashReceiptsToPositive(loaded)
                 val migratedDrive = migrateDriveNamingToRyh(loaded)
                 val syncedDaily = syncDailySellerAccountsFromCustomers(loaded)
                 val syncedProfits = syncAutoProfitAccountsAndTxns(loaded, forceCreateMissing = true)
@@ -187,7 +189,7 @@ object StoreRepository {
                 val migratedCounter = floorCount != loaded.settings.trialVoucherCount
                 loaded.settings.trialVoucherCount = floorCount
                 writePrefsVoucherCount(floorCount)
-                val cleaned = payload.wasLegacyPlaintext || migratedPin || cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedRoleFolders || migratedSellers || migratedDrive || syncedDaily || syncedProfits || migratedCounter
+                val cleaned = payload.wasLegacyPlaintext || migratedPin || cleanedCashCustomer || migratedCurrencies || migratedDefaultCurrencies || migratedExpenses || migratedQatTypes || migratedDefaultQatItems || removedMainAccounts || migratedFolders || migratedRoleFolders || revertedSalesInversion || migratedSellers || migratedSellerCash || migratedDrive || syncedDaily || syncedProfits || migratedCounter
                 _store.value = loaded
                 if (cleaned) saveToDisk(loaded)
             } catch (_: Exception) {
@@ -803,7 +805,9 @@ object StoreRepository {
         migrateDefaultFolders(decoded)
         migrateRoleSpecificFolders(decoded)
         applyDayExpenseShares(decoded)
+        migrateRevertSellerSalesInversion(decoded)
         migrateSellerLedgers(decoded)
+        migrateSellerCashReceiptsToPositive(decoded)
         syncDailySellerAccountsFromCustomers(decoded)
         syncAutoProfitAccountsAndTxns(decoded, forceCreateMissing = true)
         recomputeAllLedgers(decoded)
@@ -1368,8 +1372,8 @@ object StoreRepository {
             } else {
                 linesSummary
             }
-            val type = if (isPay) "صرف" else "حوالة إلى بياع"
-            val cashRef = (if (isPay) "سداد لـ " else "حوالة إلى بياع ") + acc.name + " - " + detail
+            val type = if (isPay) "صرف" else "حوالة من بياع"
+            val cashRef = (if (isPay) "سداد لـ " else "حوالة من بياع ") + acc.name + " - " + detail
             val accKindNorm = if (kind == "expense") "expenseOwner" else kind
             val accBaseCur = accountKindCurrency(st, accKindNorm)
             val partyName = if (!isPay) cleanSender.ifBlank { acc.name } else cleanReceiver.ifBlank { acc.name }
@@ -1507,7 +1511,7 @@ object StoreRepository {
                     st.cash.add(
                         CashTransaction(
                             date = date, type = type, ref = lineRef,
-                            amount = -l.amount,
+                            amount = if (isPay) -l.amount else l.amount,
                             boxId = boxId, currency = l.currency, vid = vid, receipt = receipt
                         )
                     )
@@ -1526,8 +1530,10 @@ object StoreRepository {
                     st.cash.add(
                         CashTransaction(
                             date = date, type = type, ref = lineRef,
-                            amount = -cost, boxId = boxId, currency = l.currency,
-                            units = -l.amount, rate = l.rate, cost = cost, vid = vid, receipt = receipt
+                            amount = if (isPay) -cost else cost,
+                            boxId = boxId, currency = l.currency,
+                            units = if (isPay) -l.amount else l.amount,
+                            rate = l.rate, cost = cost, vid = vid, receipt = receipt
                         )
                     )
                 }
@@ -3204,6 +3210,63 @@ object StoreRepository {
         return changed
     }
 
+    /**
+     * Reverts the erroneous one-shot inversion of seller sales transactions
+     * if a store was previously saved with sellerSalesInverted = true.
+     */
+    private fun migrateRevertSellerSalesInversion(st: YafaceStore): Boolean {
+        if (!st.settings.sellerSalesInverted) return false
+        st.customers.forEach { customer ->
+            customer.transactions.forEach { t ->
+                if (isSellerSalesTxn(t)) {
+                    val d = t.debit
+                    t.debit = t.credit
+                    t.credit = d
+                }
+            }
+            recomputeSellerSalesBalance(customer)
+        }
+        st.settings.sellerSalesInverted = false
+        return true
+    }
+
+    /**
+     * Idempotent migration: updates legacy seller-to-cashbox receipt entries
+     * ("استلام من البياع إلى الصرافة") from negative ("عليه") to positive ("له")
+     * inside cashboxes, and updates their type/ref wording cleanly.
+     */
+    internal fun migrateSellerCashReceiptsToPositive(st: YafaceStore): Boolean {
+        var changed = false
+        st.cash.forEach { t ->
+            val isLegacyRemit = t.type == "حوالة إلى بياع"
+            val isNewRemit = t.type == "حوالة من بياع"
+            val isCustomerToBoxTransfer = t.type.startsWith("تحويل من عميل:")
+            if (!isLegacyRemit && !isNewRemit && !isCustomerToBoxTransfer) return@forEach
+
+            if (isLegacyRemit) {
+                t.type = "حوالة من بياع"
+                changed = true
+            }
+            if (t.amount < 0.0) {
+                t.amount = kotlin.math.abs(t.amount)
+                changed = true
+            }
+            val u = t.units
+            if (u != null && u < 0.0) {
+                t.units = kotlin.math.abs(u)
+                changed = true
+            }
+            if (t.ref.startsWith("حوالة إلى بياع ")) {
+                t.ref = "حوالة من بياع " + t.ref.removePrefix("حوالة إلى بياع ")
+                changed = true
+            } else if (isCustomerToBoxTransfer && t.ref.startsWith("حوالة إلى ")) {
+                t.ref = "حوالة من " + t.ref.removePrefix("حوالة إلى ")
+                changed = true
+            }
+        }
+        return changed
+    }
+
     fun sellerControlAmount(kind: String, r: SellerTransferResult): SellerControlAmount {
         if (kind == "sales") {
             // Transfer from inside seller account ("تحويل الشراء") decreases balance ("عليكم").
@@ -3713,6 +3776,7 @@ object StoreRepository {
                     balance = acc.balance,
                     groupId = grp.id,
                     field = field,
+                    currency = accountKindCurrency(st, "rentOwner").ifBlank { "يمني جديد" },
                     allocations = rows.map {
                         RentAllocation(
                             customerId = it.customerId,

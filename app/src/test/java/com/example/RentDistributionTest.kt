@@ -184,6 +184,7 @@ class RentDistributionTest {
         assertEquals("القهوه ← مكان بيع", txn.type)
         assertEquals("dg-1", txn.groupId)
         assertEquals("ship", txn.field)
+        assertEquals("يمني جديد", txn.currency)
         assertEquals(3, txn.allocations.size)
         assertEquals(100.0, txn.allocations.sumOf { it.amount }, 0.0001)
         assertTrue(txn.note.contains("القهوه مكان البياع"))
